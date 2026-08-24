@@ -48,6 +48,11 @@ class NotificationService:
         if not changes:
             return
 
+        logger.info(
+            "Sending grade update to user %s (%d changes)",
+            chat_id,
+            len(changes),
+        )
         header = "🔔 *Notas Atualizadas!*"
         parts = [header, ""]
         parts.extend(changes)

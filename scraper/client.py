@@ -23,10 +23,9 @@ class LoginError(PortalError):
 class ScraperClient:
     """Async HTTP client for the UEM SAV academic portal.
 
-    Uses a single persistent ``aiohttp.ClientSession`` with connection
-    pooling, DNS caching, and optional proxy rotation. The session lives
-    for the entire lifetime of this client — no session is created or
-    destroyed per request, eliminating "Session is closed" errors.
+    Reuses a connection pool while creating an isolated ``ClientSession``
+    for each login/fetch operation. This prevents authentication cookies
+    from one student being used by a concurrent request for another student.
     """
 
     BASE_URL = "https://npd.uem.br/sav"
@@ -38,28 +37,11 @@ class ScraperClient:
             ttl_dns_cache=300,
             enable_cleanup_closed=True,
         )
-        # Persistent session: created once, reused for all requests,
-        # closed explicitly via close()
-        self._session: Optional[aiohttp.ClientSession] = None
-
-    # ------------------------------------------------------------------
-    # Session lifecycle
-    # ------------------------------------------------------------------
-
-    async def _get_session(self) -> aiohttp.ClientSession:
-        """Return the persistent session, creating it lazily if needed."""
-        if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(
-                connector=self._connector,
-                timeout=aiohttp.ClientTimeout(total=settings.REQUEST_TIMEOUT),
-            )
-        return self._session
-
     async def close(self) -> None:
-        """Close the persistent session and release the connection pool."""
-        if self._session is not None and not self._session.closed:
-            await self._session.close()
+        """Release the shared connection pool."""
         await self._connector.close()
+        # Give SSL transports time to close before the event loop stops.
+        await asyncio.sleep(0.25)
         logger.debug("Scraper client closed")
 
     # ------------------------------------------------------------------
@@ -158,38 +140,41 @@ class ScraperClient:
         parser: type[GradeParser | AbsenceParser],
     ) -> dict[str, dict[str, str]]:
         """Single attempt to log in and fetch data from the portal."""
-        session = await self._get_session()
+        # The connector owns only the connection pool. Each ClientSession has
+        # a private CookieJar, so concurrent students never share login state.
+        async with aiohttp.ClientSession(
+            connector=self._connector,
+            connector_owner=False,
+            timeout=aiohttp.ClientTimeout(total=settings.REQUEST_TIMEOUT),
+        ) as session:
+            login_url = f"{self.BASE_URL}/auth/signIn/frmLogin"
+            async with session.post(
+                login_url,
+                data={
+                    "username": ra,
+                    "password": password,
+                    "targetUri": "",
+                },
+                proxy=proxy,
+            ) as resp:
+                resp.raise_for_status()
+                login_text = await resp.text()
 
-        # --- Login ---
-        login_url = f"{self.BASE_URL}/auth/signIn/frmLogin"
-        async with session.post(
-            login_url,
-            data={
-                "username": ra,
-                "password": password,
-                "targetUri": "",
-            },
-            proxy=proxy,
-        ) as resp:
-            resp.raise_for_status()
-            login_text = await resp.text()
+                if _is_login_page(login_text):
+                    raise LoginError("Invalid RA or password")
 
-            if _is_login_page(login_text):
-                raise LoginError("Invalid RA or password")
+            current_year = datetime.now().year
+            data_url = f"{self.BASE_URL}{path}?ano={current_year}"
+            async with session.get(data_url, proxy=proxy) as resp:
+                resp.raise_for_status()
+                html = await resp.text()
 
-        # --- Fetch data page ---
-        current_year = datetime.now().year
-        data_url = f"{self.BASE_URL}{path}?ano={current_year}"
-        async with session.get(data_url, proxy=proxy) as resp:
-            resp.raise_for_status()
-            html = await resp.text()
+            if _is_login_page(html):
+                raise LoginError(
+                    "Session was not established — likely invalid credentials"
+                )
 
-        if _is_login_page(html):
-            raise LoginError(
-                "Session was not established — likely invalid credentials"
-            )
-
-        return parser.parse(html)
+            return parser.parse(html)
 
 
 def _is_login_page(html: str) -> bool:

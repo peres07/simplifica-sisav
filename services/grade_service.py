@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Optional
 
@@ -20,6 +21,7 @@ class GradeService:
         self.db = db
         self.scraper = scraper
         self.crypto = crypto
+        self._user_locks: dict[int, asyncio.Lock] = {}
 
     async def fetch_and_compare(
         self, telegram_id: int
@@ -31,6 +33,17 @@ class GradeService:
                 changed — True if any difference was found
                 changes_list — human-readable list of changes, or None
         """
+        # A command and a scheduled job may run for the same user at once.
+        # Serialize the complete fetch/compare/store cycle to avoid duplicate
+        # comparisons and notifications from an outdated snapshot.
+        lock = self._user_locks.setdefault(telegram_id, asyncio.Lock())
+        async with lock:
+            return await self._fetch_and_compare_unlocked(telegram_id)
+
+    async def _fetch_and_compare_unlocked(
+        self, telegram_id: int
+    ) -> tuple[bool, Optional[list[str]]]:
+        """Run one fetch/compare/store cycle while holding the user lock."""
         user = await self.db.get_user(telegram_id)
         if user is None:
             return False, None
