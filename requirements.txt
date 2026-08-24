@@ -1,0 +1,28 @@
+# UEM Grade Bot
+
+## Core
+python-telegram-bot[job-queue]>=21.0
+aiohttp>=3.9,<4
+
+## Web scraping
+beautifulsoup4>=4.12
+lxml>=5.1
+
+## Database
+sqlalchemy[asyncio]>=2.0
+aiosqlite>=0.20
+
+## Security
+cryptography>=42.0
+
+## Configuration
+pydantic-settings>=2.0
+
+## Optional: PostgreSQL support
+# asyncpg>=0.29
+
+## Optional: SOCKS5 proxy support
+# aiohttp-socks>=0.8
+
+## Optional: for hot-reload during development
+# watchfiles>=0.21
