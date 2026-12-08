@@ -13,8 +13,10 @@ import sys
 from pathlib import Path
 
 from telegram.ext import ApplicationBuilder, ContextTypes
+from telegram.error import NetworkError
 
 from bot.handlers import BotHandlers
+from bot.telegram_request import TelegramRequest
 from config.settings import settings
 from database.release_repository import ReleaseRepository
 from database.repository import Database
@@ -61,10 +63,11 @@ async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYP
     """Uncaught exception handler — log full traceback, inform user."""
     logger.critical("Unhandled error: %s", context.error, exc_info=True)
     if update and hasattr(update, "effective_message") and update.effective_message:
+        text = "❌ Ocorreu um erro inesperado. Tente novamente em instantes."
+        if isinstance(context.error, NetworkError):
+            text = "⚠️ A conexão com o Telegram falhou. Tente novamente em instantes."
         try:
-            await update.effective_message.reply_text(
-                "❌ Ocorreu um erro inesperado. O administrador foi notificado.",
-            )
+            await update.effective_message.reply_text(text)
         except Exception:
             pass
 
@@ -118,6 +121,7 @@ async def main() -> None:
     application = (
         ApplicationBuilder()
         .token(settings.TELEGRAM_BOT_TOKEN)
+        .request(TelegramRequest(connect_timeout=10.0))
         .build()
     )
 

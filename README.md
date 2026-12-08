@@ -2,7 +2,7 @@
 
 Bot de Telegram para consultar notas e faltas do SAV da Universidade Estadual de Maringá (UEM) e receber avisos quando as notas mudarem.
 
-> Versão atual: `v0.2.6`.
+> Versão atual: `v0.2.7`.
 
 ## Usar o bot
 
