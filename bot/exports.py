@@ -224,7 +224,8 @@ def _render(kind: str, title: str, rows: Sequence[Sequence[str]]) -> bytes:
 def _pdf_text(value: object) -> str:
     """Keep WinAnsi accented text; drop symbols the built-in font cannot draw."""
     out: list[str] = []
-    for character in str(value).replace("\r\n", "\n").replace("\r", "\n"):
+    text = unicodedata.normalize("NFC", str(value)).replace("\r\n", "\n").replace("\r", "\n")
+    for character in text:
         if character == "\n":
             out.append(character)
             continue
@@ -234,7 +235,11 @@ def _pdf_text(value: object) -> str:
         try:
             character.encode("cp1252")
         except UnicodeEncodeError:
-            out.append(" " if unicodedata.category(character)[0] in "SC" else "?")
+            category = unicodedata.category(character)
+            if category[0] in "SC":
+                out.append(" ")
+            elif category[0] != "M":
+                out.append("?")
         else:
             if unicodedata.category(character)[0] != "C":
                 out.append(character)

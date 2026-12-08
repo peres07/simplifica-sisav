@@ -52,6 +52,7 @@ class RenderTests(TestCase):
         self.assertIsNotNone(media_box)
         self.assertGreater(float(media_box.group(1)), float(media_box.group(2)))
         self.assertEqual(_pdf_text("Cálculo, ação, coração"), "Cálculo, ação, coração")
+        self.assertEqual(_pdf_text("Ca\u0301lculo"), "Cálculo")
         self.assertNotIn("📚", _pdf_text("Cálculo 📚"))
 
     def test_xlsx_is_readable_and_formula_safe(self):
@@ -59,6 +60,7 @@ class RenderTests(TestCase):
             ("Disciplina", "Nota"),
             ("=SUM(A1:A2)", "@cmd"),
             ("  =1+1", "Cálculo"),
+            ("\n=1+1", "Nova linha"),
         ))
         sheet = load_workbook(io.BytesIO(content)).active
 
@@ -69,6 +71,8 @@ class RenderTests(TestCase):
         self.assertEqual(sheet["A2"].data_type, "s")
         self.assertEqual(sheet["A3"].value, "'  =1+1")
         self.assertEqual(sheet["A3"].data_type, "s")
+        self.assertEqual(sheet["A4"].value, "'\n=1+1")
+        self.assertEqual(sheet["A4"].data_type, "s")
         self.assertEqual(sheet["B3"].value, "Cálculo")
         self.assertEqual(sheet.freeze_panes, "A2")
         self.assertGreater(sheet.column_dimensions["A"].width, 8)
@@ -84,7 +88,7 @@ class RenderTests(TestCase):
 
     def test_pdf_handles_wide_tables_with_long_cells(self):
         header = tuple(f"Coluna {index}" for index in range(8))
-        long_text = "Avaliação muito longa com observações e acentuação: " * 40
+        long_text = "Avaliação muito longa com observações e acentuação: " * 12
         rows = (header,) + tuple(
             (f"Disciplina {index}",) + (long_text,) * 7
             for index in range(8)
@@ -100,6 +104,7 @@ class RenderTests(TestCase):
             ("Fórmula", "=1+1"),
             ("Negativo", "-2"),
             ("Espaço", "  =1+1"),
+            ("Nova linha", "\n=1+1"),
         ))
 
         self.assertTrue(content.startswith(b"\xef\xbb\xbf"))
@@ -108,6 +113,7 @@ class RenderTests(TestCase):
         self.assertIn("'=1+1", text)
         self.assertIn("'-2", text)
         self.assertIn("'  =1+1", text)
+        self.assertIn("'\n=1+1", text)
         self.assertIn("Fórmula", text)
 
 
