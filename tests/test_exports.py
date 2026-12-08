@@ -48,6 +48,9 @@ class RenderTests(TestCase):
 
         self.assertTrue(pdf.startswith(b"%PDF-"))
         self.assertGreaterEqual(len(re.findall(rb"/Type\s*/Page(?!s)", pdf)), 2)
+        media_box = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]", pdf)
+        self.assertIsNotNone(media_box)
+        self.assertGreater(float(media_box.group(1)), float(media_box.group(2)))
         self.assertEqual(_pdf_text("Cálculo, ação, coração"), "Cálculo, ação, coração")
         self.assertNotIn("📚", _pdf_text("Cálculo 📚"))
 

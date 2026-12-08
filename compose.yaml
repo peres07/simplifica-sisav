@@ -10,6 +10,8 @@ services:
     stop_signal: SIGINT
     stop_grace_period: 30s
     read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
     cap_drop:
       - ALL
     security_opt:

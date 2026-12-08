@@ -78,7 +78,7 @@ class QueryExports:
             token = secrets.token_urlsafe(18)
         if len(self._snapshots) >= self._max:
             self._snapshots.popitem(last=False)
-        rows = tuple(tuple("" if cell is None else str(cell) for cell in row) for row in rows)
+        rows = tuple(tuple("" if cell is None else str(cell) for cell in row) for row in (rows or ()))
         self._snapshots[token] = _Snapshot(
             user_id, str(title), rows, _filename(title), self._clock()
         )
@@ -322,7 +322,7 @@ def render_xlsx(title: str, rows: Sequence[Sequence[str]]) -> bytes:
     rows = tuple(tuple(_safe_text(cell) for cell in row) for row in (rows or ()))
     workbook = Workbook()
     sheet = workbook.active
-    sheet.title = _filename(title)[:31].strip("'") or "Exportação"
+    sheet.title = _filename(title)[:31].strip(" '") or "Exportação"
     for row_index, row in enumerate(rows, 1):
         for column_index, value in enumerate(row, 1):
             cell = sheet.cell(row=row_index, column=column_index, value=value)
