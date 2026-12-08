@@ -18,6 +18,7 @@ from scraper.client import AmbiguousCourseError, LoginError, PortalError, Scrape
 from scheduler.monitor import GradeMonitor
 from services.grade_service import GradeService
 from services.academic_summary import laurea_progress, summarize
+from services.notification import split_message
 from utils.cryptography import CryptoService
 from .academic_report import format_notes, format_summary
 
@@ -305,11 +306,22 @@ class BotHandlers:
             if absences:
                 parts = ["📋 Faltas e Frequência:"]
                 for subject, data in absences.items():
-                    items = "\n".join(
-                        f"  ▪️ {k}: {v}" for k, v in data.items()
-                    )
-                    parts.append(f"\n📚 {subject}\n{items}")
-                await message.reply_text("\n".join(parts))
+                    taken = data.get("faltas", "")
+                    limit = data.get("max_faltas")
+                    lines = [f"📚 {subject}", f"▪️ Faltas registradas: {taken or 'não informadas'}"]
+                    lines.append(f"▪️ Máximo de faltas: {limit or 'não informado'}")
+                    if limit is not None and taken.isascii() and taken.isdecimal():
+                        remaining = int(limit) - int(taken)
+                        lines.append(f"▪️ Faltas restantes: {max(0, remaining)}")
+                        if remaining < 0:
+                            lines.append(f"⚠️ Acima do limite: {-remaining}")
+                    if data.get("situacao"):
+                        lines.append(f"▪️ Situação: {data['situacao']}")
+                    if data.get("codigo"):
+                        lines.append(f"▪️ Código: {data['codigo']}")
+                    parts.append("\n".join(lines))
+                for chunk in split_message("\n\n".join(parts), max_len=3500):
+                    await message.reply_text(chunk)
             else:
                 await message.reply_text(
                     "Nenhum registro de faltas encontrado.",

@@ -1,8 +1,8 @@
 """Version and Telegram announcement for the current release."""
 
-VERSION = "v0.2.5"
+VERSION = "v0.2.6"
 
 CHANGELOG = (
     f"🚀 Simplifica SISAV {VERSION}\n\n"
-    "📚 O /notas mostra só as notas do ano; o resumo com IRA e láurea fica no /medias."
+    "📋 O /faltas agora mostra o limite do SISAV e quantas faltas ainda restam por disciplina."
 )

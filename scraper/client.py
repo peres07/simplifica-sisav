@@ -118,12 +118,23 @@ class ScraperClient:
         self, ra: str, password: str
     ) -> dict[str, dict[str, str]]:
         """Log into the portal and fetch the current absences/frequency."""
-        return await self._fetch(
-            ra,
-            password,
-            path=GRADES_PATH,
-            parser=AbsenceParser,
-        )
+        async def operation(proxy: Optional[str]) -> dict[str, dict[str, str]]:
+            async with self._create_session() as session:
+                await self._login(session, ra, password, proxy)
+                html, _ = await self._get_html_same_origin(session, self._grades_url(None), proxy)
+                if _is_login_page(html):
+                    raise LoginError("Session was not established — likely invalid credentials")
+
+                try:
+                    schedule, _ = await self._get_html_same_origin(
+                        session, f"{self.BASE_URL}/horarioDeAula/index", proxy
+                    )
+                except (aiohttp.ClientError, asyncio.TimeoutError, PortalError):
+                    logger.warning("Could not load the SISAV schedule for absence limits")
+                    schedule = ""
+                return AbsenceParser.parse(html, schedule)
+
+        return await self._with_retries(ra, operation)
 
     async def fetch_academic_history(
         self,

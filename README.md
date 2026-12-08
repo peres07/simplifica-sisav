@@ -2,7 +2,7 @@
 
 Bot de Telegram para consultar notas e faltas do SAV da Universidade Estadual de Maringá (UEM) e receber avisos quando as notas mudarem.
 
-> Versão atual: `v0.2.5`.
+> Versão atual: `v0.2.6`.
 
 ## Usar o bot
 
@@ -39,7 +39,7 @@ O bot usa a matriz do Histórico Escolar, contando os componentes por série, in
 |---|---|
 | `/start` | Abre o menu com botões para Notas, Médias, Faltas, Perfil e Ajuda |
 | `/perfil` | Abre os botões para adicionar, atualizar, consultar ou remover o cadastro |
-| `/faltas` | Consulta faltas e frequência |
+| `/faltas` | Consulta faltas registradas, limite do SISAV e quantas ainda restam por disciplina |
 | `/ajuda` | Lista os comandos |
 | `/cancelar` | Cancela um cadastro em andamento |
 

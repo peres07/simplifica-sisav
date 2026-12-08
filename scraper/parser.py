@@ -318,18 +318,40 @@ class AbsenceParser:
     """
 
     @staticmethod
-    def parse(html: str) -> dict[str, dict[str, str]]:
+    def parse(html: str, schedule_html: str = "") -> dict[str, dict[str, str]]:
         """Extract absences from master rows of the portal grades table."""
         soup = BeautifulSoup(html, "lxml")
+        limits = AbsenceParser._schedule_limits(schedule_html) if schedule_html else {}
         absences: dict[str, dict[str, str]] = {}
 
         for master_row in soup.find_all("tr", class_="master"):
             subject_name = _PortalTable.subject_name(master_row)
             if not subject_name:
                 continue
-            absences[subject_name] = _PortalTable.metadata(master_row)
+            data = _PortalTable.metadata(master_row)
+            limit = limits.get(data.get("codigo"))
+            if limit is not None:
+                data["max_faltas"] = str(limit)
+            absences[subject_name] = data
 
         return absences
+
+    @staticmethod
+    def _schedule_limits(html: str) -> dict[str, int]:
+        """Read the portal's exact limit; omit conflicting limits for one code."""
+        soup = BeautifulSoup(html, "lxml")
+        values: dict[str, set[int]] = {}
+        for cell in soup.select('td[data-label^="Máx. Faltas"]'):
+            row = cell.find_parent("tr")
+            if row is None:
+                continue
+            code_cell = row.select_one('td[data-label^="Código:"]')
+            limit = _clean_text(cell)
+            if code_cell and re.fullmatch(r"[0-9]+", limit):
+                code = _clean_text(code_cell)
+                if code:
+                    values.setdefault(code, set()).add(int(limit))
+        return {code: next(iter(limits)) for code, limits in values.items() if len(limits) == 1}
 
 
 class SubjectGradeParser:

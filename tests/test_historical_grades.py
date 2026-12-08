@@ -966,6 +966,26 @@ class ScraperClientGradeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("DIN NA COMUNIDADE", grades)
         self.assertEqual(session.get_urls[-1], url)
 
+    async def test_fetch_absences_joins_the_schedule_by_code_and_omits_conflicting_limits(self):
+        notes_url = f"{BASE}/consultaNotas/notasAno?ano={datetime.now().year}"
+        schedule_url = f"{BASE}/horarioDeAula/index"
+        schedule = """<table>
+          <tr><td data-label="Código: ">12032</td><td data-label="Máx. Faltas: ">8</td></tr>
+          <tr><td data-label="Código: ">12028</td><td data-label="Máx. Faltas: ">17</td></tr>
+          <tr><td data-label="Código: ">12028</td><td data-label="Máx. Faltas: ">34</td></tr>
+        </table>"""
+        session = _FakeSession(responses={
+            notes_url: _resp(FIXTURE.read_text(encoding="utf-8"), notes_url),
+            schedule_url: _resp(schedule, schedule_url),
+        })
+
+        absences = await self._run(session, lambda client: client.fetch_absences("ra", "pw"))
+
+        by_code = {data["codigo"]: data for data in absences.values()}
+        self.assertEqual(by_code["12032"]["max_faltas"], "8")
+        self.assertNotIn("max_faltas", by_code["12028"])
+        self.assertEqual(session.get_urls, [notes_url, schedule_url])
+
 
 class _RecordingScraper:
     def __init__(self) -> None:

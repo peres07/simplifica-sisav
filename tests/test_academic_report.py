@@ -94,6 +94,17 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
     def replies(self):
         return "\n".join(c.args[0] for c in self.update.message.reply_text.await_args_list)
 
+    async def test_faltas_shows_remaining_above_limit_and_missing_limit(self):
+        self.handlers.scraper = SimpleNamespace(fetch_absences=AsyncMock(return_value={
+            "Cálculo": {"faltas": "3", "max_faltas": "8"},
+            "Física": {"faltas": "9", "max_faltas": "8"},
+            "Química": {"faltas": "1"},
+        }))
+        await self.handlers.faltas(self.update, SimpleNamespace())
+        self.assertIn("Máximo de faltas: 8\n▪️ Faltas restantes: 5", self.replies())
+        self.assertIn("Faltas restantes: 0\n⚠️ Acima do limite: 1", self.replies())
+        self.assertIn("Química\n▪️ Faltas registradas: 1\n▪️ Máximo de faltas: não informado", self.replies())
+
     async def test_notas_shows_loading_and_only_evaluations_for_the_requested_year(self):
         await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
         self.assertIn("Notas de 2025", self.replies())
