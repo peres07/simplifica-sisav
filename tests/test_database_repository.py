@@ -25,6 +25,20 @@ class DatabaseCurriculumTests(unittest.IsolatedAsyncioTestCase):
         await self.db.close()
         self._tmp.cleanup()
 
+    async def test_notification_categories_default_on_and_preferences_are_independent(self) -> None:
+        await self.db.save_user(101, "ra101", "encrypted")
+        for category in ("grades", "changelog", "errors"):
+            self.assertTrue(await self.db.notification_enabled(101, category))
+        self.assertTrue(await self.db.set_notification(101, "grades", False))
+        self.assertEqual(await self.db.notification_opt_outs(101), {"grades"})
+        self.assertFalse(await self.db.notification_enabled(101, "grades"))
+        self.assertTrue(await self.db.notification_enabled(101, "errors"))
+        self.assertTrue(await self.db.set_notification(101, "grades", True))
+        self.assertTrue(await self.db.notification_enabled(101, "grades"))
+        await self.db.set_notification(101, "changelog", False)
+        await self.db.delete_user(101)
+        self.assertEqual(await self.db.notification_opt_outs(101), set())
+
     async def test_set_and_get_requires_matching_registration(self) -> None:
         await self.db.save_user(101, "ra101", "encrypted")
 

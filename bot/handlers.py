@@ -1,9 +1,10 @@
 import logging
 from datetime import datetime
-from html import escape
+from html import escape, unescape
 
 from cryptography.fernet import InvalidToken
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from telegram.error import BadRequest
 from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
@@ -17,15 +18,22 @@ from database.repository import Database
 from scraper.client import AmbiguousCourseError, LoginError, PortalError, ScraperClient
 from scheduler.monitor import GradeMonitor
 from services.grade_service import GradeService
-from services.academic_summary import laurea_progress, summarize
+from services.academic_summary import GRADE_BANDS, laurea_progress, summarize
 from services.notification import split_message
 from utils.cryptography import CryptoService
 from .academic_report import format_notes, format_summary
+from .exports import QueryExports
+from .history_report import format_history, history_rows
 
 logger = logging.getLogger(__name__)
 
 # Conversation states for /cadastrar
 RA, PASSWORD = range(2)
+NOTIFICATION_CATEGORIES = {
+    "grades": "Alterações de notas",
+    "changelog": "Changelogs",
+    "errors": "Falhas no monitoramento",
+}
 
 
 def menu_buttons(menu: str, *rows: tuple[tuple[str, str], ...]) -> InlineKeyboardMarkup:
@@ -59,6 +67,7 @@ class BotHandlers:
         self.crypto = crypto
         self.grade_service = grade_service
         self.monitor = monitor
+        self.exports = QueryExports()
 
     # ==================================================================
     # Simple command handlers
@@ -72,13 +81,13 @@ class BotHandlers:
         )
         await send(
             "👋 Bem-vindo ao Simplifica SISAV!\n\n"
-            "Consulte notas e faltas da UEM e receba avisos de alterações. "
+            "Consulte notas, faltas e histórico da UEM e receba avisos de alterações. "
             "Para se cadastrar, toque em Perfil.",
             reply_markup=menu_buttons(
                 "inicio",
                 (("📊 Notas", "notas"), ("📈 Médias", "medias")),
-                (("📋 Faltas", "faltas"), ("👤 Perfil", "perfil")),
-                (("❓ Ajuda", "ajuda"),),
+                (("📋 Faltas", "faltas"), ("🎓 Histórico", "historico")),
+                (("👤 Perfil", "perfil"), ("❓ Ajuda", "ajuda")),
             ),
         )
 
@@ -92,6 +101,7 @@ class BotHandlers:
             "notas": self.notas,
             "medias": self.medias,
             "faltas": self.faltas,
+            "historico": self.historico,
             "perfil": self.perfil,
             "ajuda": self.ajuda,
         }
@@ -105,6 +115,7 @@ class BotHandlers:
             "📊 `/notas [ano]` — Consultar notas (padrão: ano atual)\n"
             "📈 `/medias [ano]` — Resumo e faixas de nota (padrão: todos os anos)\n"
             "📋 /faltas — Consultar faltas/frequência agora\n"
+            "🎓 /historico — Ver disciplinas concluídas, em andamento e a cursar\n"
             "❓ /ajuda — Mostrar esta mensagem\n\n"
             "Após o cadastro, o monitoramento é automático!",
             parse_mode="Markdown",
@@ -113,6 +124,20 @@ class BotHandlers:
     async def private_only(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Use este comando na conversa privada com o bot.")
 
+    async def _reply_report(
+        self,
+        message: Message,
+        user_id: int,
+        title: str,
+        chunks: list[str],
+        rows: list[list[str]],
+        *,
+        parse_mode: str | None = None,
+    ) -> None:
+        keyboard = self.exports.button(user_id, title, rows)
+        for chunk in chunks:
+            await message.reply_text(chunk, parse_mode=parse_mode, reply_markup=keyboard)
+
     async def notas(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Show evaluations for one academic year."""
         await self._academic_report(update, context, show_evaluations=True)
@@ -120,6 +145,40 @@ class BotHandlers:
     async def medias(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Show final-grade bands, optionally filtered by year."""
         await self._academic_report(update, context, show_evaluations=False)
+
+    async def historico(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show the school transcript and the current year's evaluations."""
+        message = update.effective_message
+        user_id = update.effective_user.id
+        user = await self.db.get_user(user_id)
+        if user is None:
+            await message.reply_text("❌ Você não está cadastrado. Use /perfil para adicionar seu cadastro.")
+            return
+
+        try:
+            password = self.crypto.decrypt(user.encrypted_password)
+        except InvalidToken:
+            await message.reply_text("❌ O bot não conseguiu ler sua senha salva. Use /perfil.")
+            return
+
+        await message.reply_text("🔄 Consultando o Histórico Escolar no portal...")
+        try:
+            history = await self.grade_service.fetch_academic_history(
+                user.ra, password, include_details=True
+            )
+        except LoginError:
+            await message.reply_text("❌ Falha no login do SISAV. Use /perfil para atualizar suas credenciais.")
+            return
+        except AmbiguousCourseError:
+            await message.reply_text("O SISAV encontrou mais de um curso sem indicar qual é o atual.")
+            return
+        except PortalError:
+            await message.reply_text("❌ Não foi possível consultar o Histórico Escolar no SISAV.")
+            return
+
+        await self._reply_report(
+            message, user_id, "Histórico Escolar", format_history(history), history_rows(history)
+        )
 
     async def _academic_report(
         self,
@@ -176,7 +235,7 @@ class BotHandlers:
             return
         except PortalError as exc:
             if show_evaluations:
-                await self._annual_notes(message, user.ra, password, year)
+                await self._annual_notes(message, telegram_id, user.ra, password, year)
             elif isinstance(exc, AmbiguousCourseError):
                 await message.reply_text("O SISAV encontrou mais de um curso sem indicar qual é o atual.")
             else:
@@ -202,8 +261,7 @@ class BotHandlers:
                 if not evaluations and subject.final_grade is not None:
                     evaluations = {"Média final": str(subject.final_grade).replace(".", ",")}
                 grades.append((subject.name, evaluations))
-            for chunk in format_notes(year, grades):
-                await message.reply_text(chunk)
+            await self._reply_notes(message, telegram_id, year, grades)
             return
 
         all_grades = list(history.unassigned)
@@ -216,6 +274,14 @@ class BotHandlers:
         distribution = overall if year is None else summarize(history.by_year[year])
         curriculum_total = history.curriculum_total
         summary = format_summary(overall, progress, curriculum_total, distribution)
+        pending = len({
+            subject.code or subject.name.casefold()
+            for subject in history.by_year.get(history.current_year, [])
+            if subject.is_in_progress
+        })
+        pending_label = f"Disciplinas em andamento ({history.current_year})"
+        pending_value = str(pending) if history.summary_complete else "indisponível: histórico parcial"
+        summary = f"{summary}\n\n<b>{pending_label}:</b> {pending_value}"
         if distribution is not None:
             period = "Todos os anos" if year is None else f"Ano letivo: {year}"
             if not history.summary_complete:
@@ -225,10 +291,24 @@ class BotHandlers:
             summary = f"🎓 <b>{escape(history.course)}</b>\n\n{summary}"
         if years:
             summary = f"{summary}\n\nAnos disponíveis: {years}."
-        await message.reply_text(summary, parse_mode="HTML")
+        rows = [["Indicador", "Valor"]]
+        if history.course:
+            rows.append(["Curso", history.course])
+        if distribution is not None:
+            rows.extend([[label, str(count)] for label, count in zip(GRADE_BANDS, distribution.bands)])
+            rows.append(["Total de matérias com nota final", str(distribution.graded_count)])
+        for line in format_summary(overall, progress, curriculum_total).splitlines():
+            label, _, value = unescape(line.replace("<b>", "").replace("</b>", "")).partition(": ")
+            if label:
+                rows.append([label, value])
+        rows.append([pending_label, pending_value])
+        if years:
+            rows.append(["Anos disponíveis", years])
+        title = f"Médias de {year}" if year is not None else "Médias — todos os anos"
+        await self._reply_report(message, telegram_id, title, [summary], rows, parse_mode="HTML")
 
     async def _annual_notes(
-        self, message: Message, ra: str, password: str, year: int | None
+        self, message: Message, user_id: int, ra: str, password: str, year: int | None
     ) -> None:
         """Keep single-year notes available when the full history fails."""
         try:
@@ -238,8 +318,17 @@ class BotHandlers:
             return
 
         selected_year = year if year is not None else datetime.now().year
-        for chunk in format_notes(selected_year, grades.items()):
-            await message.reply_text(chunk)
+        await self._reply_notes(message, user_id, selected_year, list(grades.items()))
+
+    async def _reply_notes(
+        self, message: Message, user_id: int, year: int, grades: list[tuple[str, dict[str, str]]]
+    ) -> None:
+        rows = [["Disciplina", "Avaliação", "Nota"]]
+        for subject, evaluations in grades:
+            rows.extend([subject, name, value] for name, value in evaluations.items())
+            if not evaluations:
+                rows.append([subject, "Nenhuma nota registrada", ""])
+        await self._reply_report(message, user_id, f"Notas de {year}", format_notes(year, grades), rows)
 
     async def perfil(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         context.user_data.pop("profile_removal", None)
@@ -251,6 +340,7 @@ class BotHandlers:
             text = "👤 Meu perfil\n\nO que você quer fazer?"
             actions = (
                 (("Ver status", "status"),),
+                (("Notificações", "notificacoes"),),
                 (("Atualizar cadastro", "cadastrar"),),
                 (("Remover cadastro", "remover"),),
             )
@@ -273,6 +363,8 @@ class BotHandlers:
             await self.perfil(update, context)
         elif action == "status":
             await self.status(update, context)
+        elif action == "notificacoes":
+            await self._notifications(update, edit=False)
         elif action == "remover":
             context.user_data["profile_removal"] = query.message.message_id
             await query.edit_message_text(
@@ -284,6 +376,43 @@ class BotHandlers:
                 await self.remover(update, context)
             else:
                 await self.perfil(update, context)
+
+    async def _notifications(self, update: Update, *, edit: bool) -> None:
+        user_id = update.effective_user.id
+        if await self.db.get_user(user_id) is None:
+            await update.effective_message.reply_text("Use /perfil para adicionar um cadastro primeiro.")
+            return
+
+        disabled = await self.db.notification_opt_outs(user_id)
+        rows = []
+        for category, label in NOTIFICATION_CATEGORIES.items():
+            enabled = category not in disabled
+            state = "✅ Ligado" if enabled else "🔕 Desligado"
+            rows.append([InlineKeyboardButton(
+                f"{label} · {state}", callback_data=f"notificacoes:{category}:{int(not enabled)}"
+            )])
+        rows.append([InlineKeyboardButton("Voltar ao perfil", callback_data="perfil:menu")])
+        buttons = InlineKeyboardMarkup(rows)
+        text = "🔔 Notificações\n\nToque em uma opção para ligar ou desligar os avisos automáticos."
+        if edit:
+            try:
+                await update.callback_query.edit_message_text(text, reply_markup=buttons)
+            except BadRequest as exc:
+                if "message is not modified" not in str(exc).casefold():
+                    raise
+        else:
+            await update.effective_message.reply_text(text, reply_markup=buttons)
+
+    async def notification_action(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        if update.effective_chat is None or update.effective_chat.type != "private":
+            return
+        _, category, enabled = query.data.split(":")
+        if not await self.db.set_notification(update.effective_user.id, category, enabled == "1"):
+            await update.effective_message.reply_text("Não foi possível salvar a preferência. Abra /perfil e tente novamente.")
+            return
+        await self._notifications(update, edit=True)
 
     async def faltas(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Fetch and display absences/frequency immediately."""
@@ -305,23 +434,34 @@ class BotHandlers:
 
             if absences:
                 parts = ["📋 Faltas e Frequência:"]
+                rows = [["Disciplina", "Código", "Situação", "Faltas", "Limite", "Restantes", "Excesso"]]
                 for subject, data in absences.items():
                     taken = data.get("faltas", "")
                     limit = data.get("max_faltas")
+                    balance = ""
+                    excess = ""
                     lines = [f"📚 {subject}", f"▪️ Faltas registradas: {taken or 'não informadas'}"]
                     lines.append(f"▪️ Máximo de faltas: {limit or 'não informado'}")
                     if limit is not None and taken.isascii() and taken.isdecimal():
                         remaining = int(limit) - int(taken)
-                        lines.append(f"▪️ Faltas restantes: {max(0, remaining)}")
+                        balance = str(max(0, remaining))
+                        lines.append(f"▪️ Faltas restantes: {balance}")
                         if remaining < 0:
-                            lines.append(f"⚠️ Acima do limite: {-remaining}")
+                            excess = str(-remaining)
+                            lines.append(f"⚠️ Acima do limite: {excess}")
                     if data.get("situacao"):
                         lines.append(f"▪️ Situação: {data['situacao']}")
                     if data.get("codigo"):
                         lines.append(f"▪️ Código: {data['codigo']}")
                     parts.append("\n".join(lines))
-                for chunk in split_message("\n\n".join(parts), max_len=3500):
-                    await message.reply_text(chunk)
+                    rows.append([
+                        subject, data.get("codigo", ""), data.get("situacao", ""),
+                        taken, limit or "", balance, excess,
+                    ])
+                await self._reply_report(
+                    message, telegram_id, "Faltas e Frequência",
+                    split_message("\n\n".join(parts), max_len=3500), rows,
+                )
             else:
                 await message.reply_text(
                     "Nenhum registro de faltas encontrado.",
@@ -370,6 +510,7 @@ class BotHandlers:
         if user is not None:
             await self.monitor.stop_monitoring(context.application, telegram_id)
             await self.db.delete_user(telegram_id)
+            self.exports.discard_user(telegram_id)
             logger.info("User %s removed their account", telegram_id)
         context.user_data.pop("profile_removal", None)
         await update.callback_query.edit_message_text(
@@ -442,6 +583,8 @@ class BotHandlers:
             existing = await self.db.get_user(telegram_id)
 
             if existing:
+                if existing.ra != ra:
+                    self.exports.discard_user(telegram_id)
                 await self.db.update_user(
                     telegram_id,
                     ra=ra,
@@ -528,6 +671,7 @@ class BotHandlers:
             "notas": self.notas,
             "medias": self.medias,
             "faltas": self.faltas,
+            "historico": self.historico,
         }
         for command, callback in private_commands.items():
             application.add_handler(CommandHandler(command, callback, filters.ChatType.PRIVATE))
@@ -564,8 +708,12 @@ class BotHandlers:
             self.perfil, filters.ChatType.PRIVATE,
         ))
         application.add_handler(CallbackQueryHandler(
-            self.profile_action, pattern=r"^perfil:(menu|status|remover|confirmar|cancelar)$"
+            self.profile_action, pattern=r"^perfil:(menu|status|notificacoes|remover|confirmar|cancelar)$"
         ))
         application.add_handler(CallbackQueryHandler(
-            self.start_action, pattern=r"^inicio:(menu|notas|medias|faltas|perfil|ajuda)$"
+            self.notification_action, pattern=r"^notificacoes:(grades|changelog|errors):[01]$"
         ))
+        application.add_handler(CallbackQueryHandler(
+            self.start_action, pattern=r"^inicio:(menu|notas|medias|faltas|historico|perfil|ajuda)$"
+        ))
+        self.exports.register(application)

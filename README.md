@@ -2,7 +2,7 @@
 
 Bot de Telegram para consultar notas e faltas do SAV da Universidade Estadual de Maringá (UEM) e receber avisos quando as notas mudarem.
 
-> Versão atual: `v0.2.7`.
+> Versão atual: `v0.3.0`.
 
 ## Usar o bot
 
@@ -17,11 +17,15 @@ Exemplos:
 /notas 2025
 /medias
 /medias 2025
+/historico
 /perfil
 ```
 
 - `/notas [ano]`: mostra somente as notas do ano escolhido; sem ano, usa o ano atual.
-- `/medias [ano]`: mostra quantas matérias ficaram em cada faixa de nota final. Sem ano, considera todo o histórico. O filtro muda a distribuição; o IRA e a estimativa de láurea continuam usando todos os anos.
+- `/medias [ano]`: mostra quantas matérias ficaram em cada faixa de nota final. Sem ano, considera todo o histórico. O filtro muda a distribuição; o IRA e a estimativa de láurea continuam usando todos os anos, e o contador de disciplinas em andamento acompanha o ano atual.
+- `/historico`: consulta o Histórico Escolar do Aluno, com as disciplinas já concluídas e suas notas finais, as que estão em andamento e as que faltam cursar. As avaliações em andamento são incluídas quando já publicadas no SISAV.
+
+Para baixar o resultado de `/notas`, `/medias`, `/faltas` ou `/historico`, toque em **Exportar** na mensagem e escolha **PDF**, **XLSX** ou **CSV**. O botão vale por até 15 minutos; se expirar, faça a consulta novamente.
 
 O relatório de médias usa as faixas **abaixo de 6,0**, **6,0–6,9**, **7,0–7,9**, **8,0–8,9**, **9,0–9,9** e **10,0**. O IRA usa as notas finais de todos os anos: soma de `nota final × carga horária` dividida pela soma das cargas horárias dessas matérias. A fonte é o [Histórico Escolar do Aluno no SAV](https://des.uem.br/documentos/manualsav_alunos.pdf#page=5). Se faltar a carga horária de alguma disciplina com nota final, o bot informa que o cálculo está indisponível.
 
@@ -37,11 +41,13 @@ O bot usa a matriz do Histórico Escolar, contando os componentes por série, in
 
 | Comando | Ação |
 |---|---|
-| `/start` | Abre o menu com botões para Notas, Médias, Faltas, Perfil e Ajuda |
-| `/perfil` | Abre os botões para adicionar, atualizar, consultar ou remover o cadastro |
+| `/start` | Abre o menu com botões para Notas, Médias, Faltas, Histórico, Perfil e Ajuda |
+| `/perfil` | Gerencia o cadastro e as preferências de notificação |
 | `/faltas` | Consulta faltas registradas, limite do SISAV e quantas ainda restam por disciplina |
 | `/ajuda` | Lista os comandos |
 | `/cancelar` | Cancela um cadastro em andamento |
+
+Em **Perfil → Notificações**, ligue ou desligue separadamente alterações de notas, novidades do bot (changelog) e falhas no monitoramento. Todas as categorias começam ligadas. Essa preferência se aplica aos avisos automáticos; o bot continua respondendo às suas consultas.
 
 ## Funcionalidades
 

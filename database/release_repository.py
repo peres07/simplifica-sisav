@@ -16,7 +16,7 @@ from typing import Optional
 from sqlalchemy import and_, case, func, insert, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from .models import ReleaseNotification, ReleaseState, User
+from .models import NotificationOptOut, ReleaseNotification, ReleaseState, User
 from .repository import Database
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ class ReleaseRepository:
 
             recipients = (
                 select(literal(version), User.telegram_id)
-                .where(User.is_active.is_(True))
+                .where(User.is_active.is_(True), NotificationOptOut.allows(User.telegram_id, "changelog"))
                 .order_by(User.telegram_id)
             )
             try:
@@ -92,10 +92,10 @@ class ReleaseRepository:
     async def get_eligible_telegram_ids(
         self, telegram_ids: list[int]
     ) -> set[int]:
-        """Return IDs that are still registered and active.
+        """Return active recipients who still accept changelogs.
 
         Delivery rows are snapshotted at seed time; this check prevents a
-        retry from targeting a user who removed their account in the meantime.
+        retry from targeting a user who opted out or removed their account.
         """
         if not telegram_ids:
             return set()
@@ -104,6 +104,7 @@ class ReleaseRepository:
                 select(User.telegram_id).where(
                     User.telegram_id.in_(telegram_ids),
                     User.is_active == True,  # noqa: E712
+                    NotificationOptOut.allows(User.telegram_id, "changelog"),
                 )
             )
             return set(result.scalars().all())
@@ -166,6 +167,7 @@ class ReleaseRepository:
             .where(
                 User.telegram_id == ReleaseNotification.telegram_id,
                 User.is_active == True,  # noqa: E712
+                NotificationOptOut.allows(User.telegram_id, "changelog"),
             )
             .correlate(ReleaseNotification)
             .exists()
@@ -178,8 +180,7 @@ class ReleaseRepository:
                     ReleaseNotification.telegram_id == telegram_id,
                     ReleaseNotification.attempts < max_attempts,
                     _available_status_filter(now),
-                    # Re-check registration inside the atomic claim so a row
-                    # selected before /remover cannot be sent afterwards.
+                    # Re-check preferences and registration inside the claim.
                     registered,
                 )
                 .values(
@@ -277,7 +278,7 @@ class ReleaseRepository:
     async def mark_cancelled(
         self, version: str, telegram_id: int, now: datetime
     ) -> bool:
-        """Cancel a delivery for a user who is no longer registered."""
+        """Cancel a delivery for a recipient who is no longer eligible."""
         async with self._session_factory() as session:
             result = await session.execute(
                 update(ReleaseNotification)
@@ -288,7 +289,7 @@ class ReleaseRepository:
                 )
                 .values(
                     status="cancelled",
-                    last_error="user removed or inactive",
+                    last_error="user removed, inactive or opted out",
                     locked_until=None,
                     updated_at=now,
                 )

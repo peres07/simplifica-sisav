@@ -9,10 +9,12 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.exc import IntegrityError
 
 from .models import (
     Base,
     CourseCurriculumTotal,
+    NotificationOptOut,
     ReleaseNotification,
     User,
 )
@@ -119,9 +121,45 @@ class Database:
                     ReleaseNotification.telegram_id == telegram_id
                 )
             )
+            await session.execute(delete(NotificationOptOut).where(
+                NotificationOptOut.telegram_id == telegram_id
+            ))
             await session.delete(user)
             await session.commit()
             logger.info("User %s deleted", telegram_id)
+            return True
+
+    async def notification_opt_outs(self, telegram_id: int) -> set[str]:
+        async with self.session_factory() as session:
+            result = await session.scalars(select(NotificationOptOut.category).where(
+                NotificationOptOut.telegram_id == telegram_id
+            ))
+            return set(result)
+
+    async def notification_enabled(self, telegram_id: int, category: str) -> bool:
+        async with self.session_factory() as session:
+            return await session.scalar(select(User.telegram_id).where(
+                User.telegram_id == telegram_id,
+                User.is_active.is_(True),
+                NotificationOptOut.allows(User.telegram_id, category),
+            )) is not None
+
+    async def set_notification(self, telegram_id: int, category: str, enabled: bool) -> bool:
+        async with self.session_factory() as session:
+            if await session.get(User, telegram_id) is None:
+                return False
+            existing = await session.get(NotificationOptOut, (telegram_id, category))
+            if enabled and existing is not None:
+                await session.delete(existing)
+            if not enabled and existing is None:
+                session.add(NotificationOptOut(telegram_id=telegram_id, category=category))
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                # A concurrent identical request may have disabled it first.
+                if enabled or await session.get(NotificationOptOut, (telegram_id, category)) is None:
+                    return False
             return True
 
     # ------------------------------------------------------------------

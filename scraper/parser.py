@@ -193,6 +193,13 @@ class SubjectGrade:
         return _is_completed_status(self.status)
 
     @property
+    def is_in_progress(self) -> bool:
+        """Whether the SAV still shows an active enrollment for this subject."""
+        return _normalize_label(self.status).startswith((
+            "cursando", "matriculad", "em andamento", "em curso",
+        ))
+
+    @property
     def taken_at_uem(self) -> bool:
         """Best-effort art. 90 signal; excludes clearly transferred credit."""
         return not _is_likely_transferred_status(self.status)

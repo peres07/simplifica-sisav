@@ -130,8 +130,9 @@ class GradeMonitor:
             changed, changes = await self.grade_service.fetch_and_compare(
                 telegram_id
             )
+            job.data.pop("error_notified", None)
 
-            if changed and changes:
+            if changed and changes and await self.db.notification_enabled(telegram_id, "grades"):
                 await self.notifier.notify_changes(telegram_id, changes)
                 await self.db.update_user(
                     telegram_id,
@@ -147,6 +148,7 @@ class GradeMonitor:
 
         except PortalError as exc:
             logger.error("Portal error for user %s: %s", telegram_id, exc)
+            await self._notify_system_failure(job, telegram_id)
 
         except Exception as exc:
             logger.error(
@@ -155,6 +157,16 @@ class GradeMonitor:
                 exc,
                 exc_info=True,
             )
+            await self._notify_system_failure(job, telegram_id)
+
+    async def _notify_system_failure(self, job, telegram_id: int) -> None:
+        if job.data.get("error_notified") or not await self.db.notification_enabled(telegram_id, "errors"):
+            return
+        job.data["error_notified"] = await self.notifier.send_plain_message(
+            telegram_id,
+            "⚠️ Não foi possível verificar suas notas automaticamente. "
+            "O bot vai tentar novamente na próxima verificação.",
+        )
 
     async def _handle_failure(
         self, telegram_id: int, application: Application
@@ -169,13 +181,14 @@ class GradeMonitor:
 
         if failures >= settings.MAX_CONSECUTIVE_FAILURES:
             await self.stop_monitoring(application, telegram_id)
-            await self.notifier.send_message(
-                telegram_id,
-                "❌ *Monitoramento desativado!*\n\n"
-                "Muitas falhas de login consecutivas. Suas credenciais "
-                "podem estar incorretas.\n"
-                "Use /cadastrar para atualizar seus dados.",
-            )
+            if await self.db.notification_enabled(telegram_id, "errors"):
+                await self.notifier.send_message(
+                    telegram_id,
+                    "❌ *Monitoramento desativado!*\n\n"
+                    "Muitas falhas de login consecutivas. Suas credenciais "
+                    "podem estar incorretas.\n"
+                    "Use /perfil para atualizar seus dados.",
+                )
 
     # ------------------------------------------------------------------
     # Helpers

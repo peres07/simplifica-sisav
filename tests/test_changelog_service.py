@@ -92,6 +92,17 @@ class ChangelogServiceTests(unittest.IsolatedAsyncioTestCase):
         service = self.service(FakeNotifier(), version="v0.2.0")
         self.assertEqual(service.activation_status(), (True, "v0.2.0"))
 
+    async def test_changelog_respects_preferences_at_seed_and_before_delivery(self) -> None:
+        await self.db.set_notification(1, "changelog", False)
+        await self.repository.seed_release("v0.2.0")
+        await self.db.set_notification(2, "changelog", False)
+        notifier = FakeNotifier()
+        result = await self.service(notifier).run_once()
+
+        self.assertEqual(notifier.calls, [3])
+        self.assertTrue(result["completed"])
+        self.assertEqual(result["cancelled"], 1)
+
     async def test_release_sent_once_and_deduped_across_runs(self) -> None:
         notifier = FakeNotifier()
         service = self.service(notifier)

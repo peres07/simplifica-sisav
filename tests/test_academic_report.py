@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 from bot.academic_report import format_summary
 from bot.handlers import BotHandlers
 from scraper.client import PortalError
+from scraper.parser import AcademicHistory, SubjectGrade
 from services.academic_summary import LaureaProgress, laurea_progress, laurea_target, summarize
 
 
@@ -18,6 +19,7 @@ def subject(grade, hours, name="Disciplina", code=None, taken_at_uem=True, grade
         code=code,
         taken_at_uem=taken_at_uem,
         grade_source=grade_source,
+        is_in_progress=False,
     )
 
 
@@ -94,6 +96,10 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
     def replies(self):
         return "\n".join(c.args[0] for c in self.update.message.reply_text.await_args_list)
 
+    def assert_export_button(self):
+        keyboard = self.update.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertIn("Exportar", keyboard[0][0].text)
+
     async def test_faltas_shows_remaining_above_limit_and_missing_limit(self):
         self.handlers.scraper = SimpleNamespace(fetch_absences=AsyncMock(return_value={
             "Cálculo": {"faltas": "3", "max_faltas": "8"},
@@ -104,6 +110,7 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         self.assertIn("Máximo de faltas: 8\n▪️ Faltas restantes: 5", self.replies())
         self.assertIn("Faltas restantes: 0\n⚠️ Acima do limite: 1", self.replies())
         self.assertIn("Química\n▪️ Faltas registradas: 1\n▪️ Máximo de faltas: não informado", self.replies())
+        self.assert_export_button()
 
     async def test_notas_shows_loading_and_only_evaluations_for_the_requested_year(self):
         await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
@@ -114,6 +121,7 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         self.assertNotIn("láurea", self.replies())
         self.assertEqual(self.update.message.reply_text.await_count, 2)
         self.assertIn("Consultando notas", self.update.message.reply_text.await_args_list[0].args[0])
+        self.assert_export_button()
 
     async def test_notas_defaults_to_current_school_year(self):
         await self.handlers.notas(self.update, SimpleNamespace(args=[]))
@@ -134,6 +142,35 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
         self.assertIn("9,0 a 9,9 · <b>1</b>", self.replies())
         self.assertNotIn("Antiga", self.replies())
+        self.assert_export_button()
+
+    async def test_medias_counts_only_active_current_year_even_with_an_old_year_filter(self):
+        history = self.service.fetch_academic_history.return_value
+        history.by_year[2025].append(SubjectGrade("Em andamento no passado", status="CURSANDO"))
+        history.by_year[2026].extend([
+            SubjectGrade("Atual com avaliação", status="CURSANDO", evaluations={"Prova": "9.0"}),
+            SubjectGrade("Atual sem avaliação", status="Matriculada"),
+            SubjectGrade("Futura", status="A CURSAR"),
+            SubjectGrade("Cancelada", status="CANCELADA"),
+        ])
+        await self.handlers.medias(self.update, SimpleNamespace(args=["2025"]))
+        self.assertIn("Disciplinas em andamento (2026):</b> 2", self.replies())
+
+    async def test_historico_includes_current_evaluations_and_future_subjects(self):
+        self.service.fetch_academic_history.return_value = AcademicHistory(
+            by_year={
+                2025: [SubjectGrade("Concluída", final_grade=Decimal("9.2"), status="APROVADO", year=2025)],
+                2026: [SubjectGrade("Em andamento", evaluations={"Prova": "8.1"}, status="CURSANDO", year=2026)],
+            },
+            current_year=2026,
+            unassigned=[SubjectGrade("Próxima disciplina", status="A CURSAR", curricular_series=3)],
+        )
+        await self.handlers.historico(self.update, SimpleNamespace())
+        self.service.fetch_academic_history.assert_awaited_once()
+        self.assertTrue(self.service.fetch_academic_history.await_args.kwargs["include_details"])
+        for expected in ("Concluída", "9,2", "Em andamento", "Prova", "Próxima disciplina"):
+            self.assertIn(expected, self.replies())
+        self.assert_export_button()
 
     async def test_notes_fallback_does_not_claim_history_is_complete(self):
         self.service.fetch_academic_history.side_effect = PortalError()
@@ -165,7 +202,7 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         await self.handlers.start(self.update, context)
         rows = self.update.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
         self.assertEqual([button.callback_data for row in rows for button in row], [
-            "inicio:notas", "inicio:medias", "inicio:faltas", "inicio:perfil", "inicio:ajuda",
+            "inicio:notas", "inicio:medias", "inicio:faltas", "inicio:historico", "inicio:perfil", "inicio:ajuda",
         ])
         self.update.callback_query = SimpleNamespace(answer=AsyncMock(), data="inicio:medias")
         self.update.effective_chat = SimpleNamespace(type="private")
@@ -207,6 +244,25 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         context.user_data["ra"] = "ra1"
         await self.handlers.cadastrar_cancel(self.update, context)
         self.assertNotIn("ra", context.user_data)
+
+    async def test_profile_notification_menu_is_separate_and_updates_a_single_category(self):
+        self.db.notification_opt_outs = AsyncMock(side_effect=[set(), {"changelog"}])
+        self.db.set_notification = AsyncMock(return_value=True)
+        query = SimpleNamespace(answer=AsyncMock(), edit_message_text=AsyncMock(), data="perfil:notificacoes")
+        self.update.callback_query = query
+        self.update.effective_chat = SimpleNamespace(type="private")
+        context = SimpleNamespace(user_data={})
+
+        await self.handlers.profile_action(self.update, context)
+        rows = self.update.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(sum("Ligado" in row[0].text for row in rows), 3)
+        query.edit_message_text.assert_not_awaited()
+
+        query.data = "notificacoes:changelog:0"
+        await self.handlers.notification_action(self.update, context)
+        self.db.set_notification.assert_awaited_once_with(42, "changelog", False)
+        rows = query.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertIn("Desligado", rows[1][0].text)
 
     async def test_year_not_offered_lists_available_years(self):
         await self.handlers.medias(self.update, SimpleNamespace(args=["2020"]))

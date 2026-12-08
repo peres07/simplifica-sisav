@@ -7,10 +7,12 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    ForeignKey,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    select,
 )
 from sqlalchemy.orm import DeclarativeBase
 
@@ -80,6 +82,23 @@ class CourseCurriculumTotal(Base):
             f"<CourseCurriculumTotal telegram_id={self.telegram_id} "
             f"ra={self.ra} total={self.total}>"
         )
+
+
+class NotificationOptOut(Base):
+    """An absent row means the user receives that category of notification."""
+
+    __tablename__ = "notification_opt_outs"
+
+    telegram_id: int = Column(
+        BigInteger, ForeignKey("users.telegram_id", ondelete="CASCADE"), primary_key=True
+    )
+    category: str = Column(String(16), primary_key=True)
+
+    @classmethod
+    def allows(cls, telegram_id, category: str):
+        return ~select(cls.telegram_id).where(
+            cls.telegram_id == telegram_id, cls.category == category
+        ).exists()
 
 
 class ReleaseState(Base):
