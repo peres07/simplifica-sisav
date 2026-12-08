@@ -2,7 +2,7 @@
 
 Bot de Telegram para consultar notas e faltas do SAV da Universidade Estadual de Maringá (UEM) e receber avisos quando as notas mudarem.
 
-> Versão atual: `v0.2.4`.
+> Versão atual: `v0.2.5`.
 
 ## Usar o bot
 
@@ -20,7 +20,7 @@ Exemplos:
 /perfil
 ```
 
-- `/notas [ano]`: mostra as notas; sem ano, usa o ano atual.
+- `/notas [ano]`: mostra somente as notas do ano escolhido; sem ano, usa o ano atual.
 - `/medias [ano]`: mostra quantas matérias ficaram em cada faixa de nota final. Sem ano, considera todo o histórico. O filtro muda a distribuição; o IRA e a estimativa de láurea continuam usando todos os anos.
 
 O relatório de médias usa as faixas **abaixo de 6,0**, **6,0–6,9**, **7,0–7,9**, **8,0–8,9**, **9,0–9,9** e **10,0**. O IRA usa as notas finais de todos os anos: soma de `nota final × carga horária` dividida pela soma das cargas horárias dessas matérias. A fonte é o [Histórico Escolar do Aluno no SAV](https://des.uem.br/documentos/manualsav_alunos.pdf#page=5). Se faltar a carga horária de alguma disciplina com nota final, o bot informa que o cálculo está indisponível.

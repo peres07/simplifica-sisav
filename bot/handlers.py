@@ -113,7 +113,7 @@ class BotHandlers:
         await update.message.reply_text("Use este comando na conversa privada com o bot.")
 
     async def notas(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Show evaluations for one year and a summary across the entire course."""
+        """Show evaluations for one academic year."""
         await self._academic_report(update, context, show_evaluations=True)
 
     async def medias(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -160,8 +160,7 @@ class BotHandlers:
             await message.reply_text("❌ O bot não conseguiu ler sua senha salva. Use /perfil.")
             return
 
-        if not show_evaluations:
-            await message.reply_text("🔄 Consultando notas no portal...")
+        await message.reply_text("🔄 Consultando notas no portal...")
         try:
             history = await self.grade_service.fetch_academic_history(
                 user.ra, password, include_details=show_evaluations, detail_year=year
@@ -175,39 +174,36 @@ class BotHandlers:
             )
             return
         except PortalError as exc:
-            if isinstance(exc, AmbiguousCourseError):
-                await message.reply_text("O SISAV encontrou mais de um curso sem indicar qual é o atual.")
             if show_evaluations:
-                await self._notes_without_summary(message, user.ra, password, year)
-            elif not isinstance(exc, AmbiguousCourseError):
+                await self._annual_notes(message, user.ra, password, year)
+            elif isinstance(exc, AmbiguousCourseError):
+                await message.reply_text("O SISAV encontrou mais de um curso sem indicar qual é o atual.")
+            else:
                 await message.reply_text("❌ Não foi possível consultar o histórico no SISAV.")
             return
 
         if show_evaluations and year is None:
             year = history.current_year
-        note_chunks = []
-        notice = ""
         years = ", ".join(map(str, sorted(history.by_year, reverse=True)))
         if year is not None and year not in history.by_year:
-            available = f" Anos disponíveis: {years}." if years and not show_evaluations else ""
+            available = f" Anos disponíveis: {years}." if years else ""
             if year in history.failed_years:
                 notice = f"A consulta das notas de {year} falhou no SISAV.{available}"
             else:
                 notice = f"O SISAV não retornou notas para {year}.{available}"
-            if not show_evaluations:
-                await message.reply_text(notice)
-                return
+            await message.reply_text(notice)
+            return
 
-        if show_evaluations and year in history.by_year:
+        if show_evaluations:
             grades = []
             for subject in history.by_year[year]:
                 evaluations = subject.evaluations
                 if not evaluations and subject.final_grade is not None:
                     evaluations = {"Média final": str(subject.final_grade).replace(".", ",")}
                 grades.append((subject.name, evaluations))
-            if year in history.failed_years:
-                notice = "As avaliações detalhadas não estão disponíveis; veja as notas finais do histórico."
-            note_chunks = format_notes(year, grades)
+            for chunk in format_notes(year, grades):
+                await message.reply_text(chunk)
+            return
 
         all_grades = list(history.unassigned)
         for offered in sorted(history.by_year):
@@ -216,9 +212,7 @@ class BotHandlers:
             )
         overall = summarize(all_grades) if history.summary_complete else None
         progress = laurea_progress(all_grades) if history.summary_complete else None
-        distribution = None
-        if not show_evaluations:
-            distribution = overall if year is None else summarize(history.by_year[year])
+        distribution = overall if year is None else summarize(history.by_year[year])
         curriculum_total = history.curriculum_total
         summary = format_summary(overall, progress, curriculum_total, distribution)
         if distribution is not None:
@@ -230,15 +224,9 @@ class BotHandlers:
             summary = f"🎓 <b>{escape(history.course)}</b>\n\n{summary}"
         if years:
             summary = f"{summary}\n\nAnos disponíveis: {years}."
-        if notice:
-            summary = f"{escape(notice)}\n\n{summary}"
-        if note_chunks and len(note_chunks[-1]) + len(summary) < 3500:
-            summary = f"{escape(note_chunks.pop())}\n\n{summary}"
-        for chunk in note_chunks:
-            await message.reply_text(chunk)
         await message.reply_text(summary, parse_mode="HTML")
 
-    async def _notes_without_summary(
+    async def _annual_notes(
         self, message: Message, ra: str, password: str, year: int | None
     ) -> None:
         """Keep single-year notes available when the full history fails."""
@@ -249,12 +237,7 @@ class BotHandlers:
             return
 
         selected_year = year if year is not None else datetime.now().year
-        chunks = format_notes(selected_year, grades.items())
-        chunks[0] = (
-            "O histórico completo está indisponível; o IRA e a láurea não foram calculados.\n\n"
-            + chunks[0]
-        )
-        for chunk in chunks:
+        for chunk in format_notes(selected_year, grades.items()):
             await message.reply_text(chunk)
 
     async def perfil(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

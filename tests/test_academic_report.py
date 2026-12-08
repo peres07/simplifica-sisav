@@ -94,13 +94,15 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
     def replies(self):
         return "\n".join(c.args[0] for c in self.update.message.reply_text.await_args_list)
 
-    async def test_notas_accepts_an_old_year_and_includes_overall_ira(self):
+    async def test_notas_shows_loading_and_only_evaluations_for_the_requested_year(self):
         await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
         self.assertIn("Notas de 2025", self.replies())
         self.assertIn("Antiga", self.replies())
         self.assertNotIn("Atual", self.replies())
-        self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
-        self.update.message.reply_text.assert_awaited_once()
+        self.assertNotIn("IRA", self.replies())
+        self.assertNotIn("láurea", self.replies())
+        self.assertEqual(self.update.message.reply_text.await_count, 2)
+        self.assertIn("Consultando notas", self.update.message.reply_text.await_args_list[0].args[0])
 
     async def test_notas_defaults_to_current_school_year(self):
         await self.handlers.notas(self.update, SimpleNamespace(args=[]))
@@ -126,24 +128,22 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         self.service.fetch_academic_history.side_effect = PortalError()
         await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
         self.assertIn("Notas de 2025", self.replies())
-        self.assertIn("o IRA e a láurea não foram calculados", self.replies())
-        self.assertNotIn("IRA (todos os anos):", self.replies())
+        self.assertNotIn("IRA", self.replies())
 
     async def test_notes_can_use_transcript_when_evaluations_are_unavailable(self):
         history = self.service.fetch_academic_history.return_value
         history.by_year[2025][0].evaluations = {}
         history.failed_years = [2025]
         await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
-        self.assertIn("As avaliações detalhadas não estão disponíveis", self.replies())
         self.assertIn("Média final: 9,0", self.replies())
-        self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
+        self.assertNotIn("IRA", self.replies())
 
-    async def test_annual_only_grades_do_not_change_transcript_ira(self):
+    async def test_notas_includes_subjects_only_present_in_the_annual_report(self):
         history = self.service.fetch_academic_history.return_value
         history.by_year[2025].append(subject("10", None, "Só no boletim", grade_source="notes"))
         await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
         self.assertIn("Só no boletim", self.replies())
-        self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
+        self.assertNotIn("IRA", self.replies())
 
     async def test_curriculum_total_comes_from_transcript(self):
         await self.handlers.medias(self.update, SimpleNamespace(args=[]))
