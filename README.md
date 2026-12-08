@@ -31,7 +31,30 @@ O `main.py` monta e inicia tudo: cria os diretórios `data/` e `logs/`, configur
 - Python 3.10 ou superior
 - Um bot criado no [@BotFather](https://t.me/BotFather) (guarde o token)
 
-## Instalação
+## Deploy com Docker Compose
+
+Com Docker e o plugin Docker Compose instalados, execute na raiz do projeto como o usuário que será dono dos arquivos do bot:
+
+```bash
+umask 077
+cp -n .env.example .env
+mkdir -p data logs
+export BOT_UID="$(id -u)" BOT_GID="$(id -g)"
+```
+
+Preencha `TELEGRAM_BOT_TOKEN` e `ENCRYPTION_KEY` no `.env` antes de iniciar uma instalação nova. Em uma instalação existente, preserve o `.env` e a chave Fernet atual.
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=50 bot
+```
+
+O contêiner roda sem publicar portas: o Telegram é consultado por polling. O `.env` é montado somente para leitura; o SQLite e o arquivo de log permanecem no host, em `data/` e `logs/`. Defina `BOT_UID` e `BOT_GID` novamente se abrir outro terminal e precisar recriar o contêiner.
+
+Se o bot já estiver rodando via `systemd`, siga o [guia de migração](deploy/README.md) antes de iniciar o contêiner com o mesmo token.
+
+## Instalação local
 
 ```bash
 python3 -m venv .venv
@@ -93,11 +116,13 @@ O bot cria automaticamente os diretórios `data/` (banco) e `logs/` (arquivo `bo
 ## Banco de dados
 
 - **SQLite (padrão):** não exige configuração; o banco fica em `data/bot.db`.
-- **PostgreSQL (opcional):** instale o driver `asyncpg` (descomente a linha em `requirements.txt` ou execute `pip install asyncpg`) e ajuste a `DATABASE_URL`:
+- **PostgreSQL (opcional):** instale o driver `asyncpg` (descomente a linha em `requirements.txt` e reconstrua a imagem para Docker, ou execute `pip install asyncpg` no ambiente local) e ajuste a `DATABASE_URL`:
 
   ```
   DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/botdb
   ```
+
+  No Docker, use um endereço de banco acessível ao contêiner: `localhost` aponta para o próprio contêiner.
 
 ## Proxies (opcional)
 
@@ -137,7 +162,7 @@ Proxies com falha são temporariamente bloqueados (cooldown) e voltam à rotaç�
 ## Limitações e observações
 
 - A integração depende do HTML e da disponibilidade do portal SAV; mudanças no portal podem quebrar a leitura dos dados.
-- O repositório não possui suíte de testes nem deploy automatizado.
+- Execute os testes locais com `python -m unittest discover`.
 
 ## Licença
 

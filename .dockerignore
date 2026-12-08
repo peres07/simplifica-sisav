@@ -1,0 +1,14 @@
+*
+!Dockerfile
+!requirements.txt
+!main.py
+!bot/
+!config/
+!database/
+!scheduler/
+!scraper/
+!services/
+!utils/
+**/__pycache__/
+**/*.py[cod]
+**/.env*

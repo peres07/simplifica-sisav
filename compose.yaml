@@ -1,0 +1,33 @@
+name: simplifica-sisav
+
+services:
+  bot:
+    build: .
+    user: "${BOT_UID:-1000}:${BOT_GID:-1000}"
+    init: true
+    restart: unless-stopped
+    # asyncio.run() handles SIGINT and lets main.py close its resources.
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: ./.env
+        target: /app/.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./logs
+        target: /app/logs
+        bind:
+          create_host_path: false
