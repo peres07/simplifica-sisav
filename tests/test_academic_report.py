@@ -69,14 +69,13 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = SimpleNamespace(
             get_user=AsyncMock(return_value=SimpleNamespace(ra="ra1", encrypted_password="encrypted")),
-            get_curriculum_total=AsyncMock(return_value=10),
-            set_curriculum_total=AsyncMock(return_value=True),
+            delete_user=AsyncMock(return_value=True),
         )
         self.service = SimpleNamespace(
             fetch_academic_history=AsyncMock(return_value=SimpleNamespace(
                 by_year={2025: [subject("9.0", 30, "Antiga")], 2026: [subject("8.0", 60, "Atual")]},
                 current_year=2026,
-                curriculum_total=None,
+                curriculum_total=10,
                 summary_complete=True,
                 failed_years=[],
                 unassigned=[],
@@ -140,12 +139,44 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         self.assertIn("Só no boletim", self.replies())
         self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
 
-    async def test_curriculum_total_is_scoped_to_current_registration(self):
-        command = self.handlers.gradecurricular
-        await command(self.update, SimpleNamespace(args=["0"]))
-        self.db.set_curriculum_total.assert_not_awaited()
-        await command(self.update, SimpleNamespace(args=["48"]))
-        self.db.set_curriculum_total.assert_awaited_once_with(42, "ra1", 48)
+    async def test_curriculum_total_comes_from_transcript(self):
+        await self.handlers.medias(self.update, SimpleNamespace(args=[]))
+        self.assertIn("Na grade de 10 matérias", self.replies())
+
+    async def test_profile_removal_requires_confirmation_from_same_message(self):
+        query = SimpleNamespace(
+            answer=AsyncMock(), edit_message_text=AsyncMock(),
+            data="perfil:remover", message=SimpleNamespace(message_id=1),
+        )
+        self.update.callback_query = query
+        self.update.effective_chat = SimpleNamespace(type="private")
+        self.handlers.monitor = SimpleNamespace(stop_monitoring=AsyncMock())
+        context = SimpleNamespace(user_data={}, application=None)
+        await self.handlers.profile_action(self.update, context)
+        self.db.delete_user.assert_not_awaited()
+        buttons = query.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(buttons[0][0].callback_data, "perfil:confirmar")
+        query.data = "perfil:confirmar"
+        await self.handlers.profile_action(self.update, context)
+        self.db.delete_user.assert_awaited_once_with(42)
+
+    async def test_profile_can_start_and_cancel_registration_with_buttons(self):
+        self.db.get_user.return_value = None
+        self.update.callback_query = None
+        self.update.effective_chat = SimpleNamespace(type="private")
+        context = SimpleNamespace(user_data={})
+        await self.handlers.perfil(self.update, context)
+        buttons = self.update.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(buttons[0][0].callback_data, "perfil:cadastrar")
+
+        self.update.callback_query = SimpleNamespace(
+            answer=AsyncMock(), edit_message_text=AsyncMock(),
+        )
+        await self.handlers.cadastrar_start(self.update, context)
+        self.assertIn("Digite seu", self.update.callback_query.edit_message_text.await_args.args[0])
+        context.user_data["ra"] = "ra1"
+        await self.handlers.cadastrar_cancel(self.update, context)
+        self.assertNotIn("ra", context.user_data)
 
     async def test_year_not_offered_lists_available_years(self):
         await self.handlers.medias(self.update, SimpleNamespace(args=["2020"]))

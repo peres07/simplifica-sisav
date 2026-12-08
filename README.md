@@ -2,27 +2,26 @@
 
 Bot de Telegram para consultar notas e faltas do SAV da Universidade Estadual de Maringá (UEM) e receber avisos quando as notas mudarem.
 
-> Versão atual: `v0.2.0`.
+> Versão atual: `v0.2.1`.
 
 ## Usar o bot
 
 1. Abra a conversa privada com [@SimplificaSisavBot](https://t.me/SimplificaSisavBot) no Telegram.
-2. Envie `/cadastrar` e informe o RA e a senha do SAV.
+2. Envie `/perfil`, toque em **Adicionar cadastro** e informe o RA e a senha do SAV.
 3. Consulte os dados com os comandos abaixo.
 
-Exemplos da `v0.2.0`:
+Exemplos:
 
 ```text
 /notas
 /notas 2025
 /medias
 /medias 2025
-/gradecurricular 40
+/perfil
 ```
 
 - `/notas [ano]`: mostra as notas; sem ano, usa o ano atual.
 - `/medias [ano]`: lista as médias finais e quantas matérias ficaram em cada faixa. Sem ano, considera todo o histórico. O filtro muda a lista e a tabela; o IRA e a estimativa de láurea continuam usando todos os anos.
-- `/gradecurricular TOTAL`: informa o total de disciplinas da matriz completa para a estimativa de láurea quando o SISAV não confirma esse total.
 
 O relatório de médias usa as faixas **abaixo de 6,0**, **6,0–6,9**, **7,0–7,9**, **8,0–8,9**, **9,0–9,9** e **10,0**. O IRA usa as notas finais de todos os anos: soma de `nota final × carga horária` dividida pela soma das cargas horárias dessas matérias. A fonte é o [Histórico Escolar do Aluno no SAV](https://des.uem.br/documentos/manualsav_alunos.pdf#page=5). Se faltar a carga horária de alguma disciplina com nota final, o bot informa que o cálculo está indisponível.
 
@@ -32,17 +31,15 @@ Se o mesmo RA tiver vários cursos e o SISAV não indicar o curso atual, o bot n
 
 A estimativa de láurea segue o [art. 90 do Regimento Geral da UEM](https://daa.uem.br/estudante/graduacao/manuais-e-tutoriais/regimento-geral#page=13): pelo menos dois terços dos componentes da matriz completa precisam ter nota final `9,0` ou maior obtida na UEM. A meta é arredondada para cima: uma matriz de 40 componentes exige 27 com essa nota e admite até 13 abaixo de `9,0`.
 
-Informe o total de componentes da sua matriz, incluindo os que faltam cursar. Consulte a matriz no [catálogo de currículos vigentes da UEM](https://daa.uem.br/horarios-2026/curriculo-vigente). O resultado do bot é uma estimativa; confirme a concessão e os critérios oficiais com a UEM.
+O bot usa a matriz do Histórico Escolar, contando os componentes por série, inclusive os que faltam cursar. Sem uma matriz identificável no SISAV, o bot não estima quantas matérias ainda podem ficar abaixo de 9,0. Confirme o resultado oficial com a UEM.
 
 ### Outros comandos
 
 | Comando | Ação |
 |---|---|
 | `/start` | Exibe as instruções iniciais |
-| `/cadastrar` | Cadastra ou atualiza RA e senha |
+| `/perfil` | Abre os botões para adicionar, atualizar, consultar ou remover o cadastro |
 | `/faltas` | Consulta faltas e frequência |
-| `/status` | Mostra cadastro e monitoramento |
-| `/remover` | Remove os dados armazenados pelo bot |
 | `/ajuda` | Lista os comandos |
 | `/cancelar` | Cancela um cadastro em andamento |
 
@@ -118,14 +115,14 @@ Instale `asyncpg` e use um endereço acessível ao contêiner; dentro dele, `loc
 
 ### Publicar o changelog
 
-Faça primeiro o deploy com `CHANGELOG_NOTIFY_VERSION` vazio. Valide o login no SAV e os relatórios `/notas` e `/medias` no Telegram. Só depois defina `CHANGELOG_NOTIFY_VERSION=v0.2.0` no `.env` de produção e recrie o contêiner (`docker compose up -d --no-build --force-recreate bot`). O envio é registrado por versão e por usuário no banco; reiniciar o processo não reenvia entregas confirmadas. Uma futura versão exige autorização própria.
+Faça primeiro o deploy com `CHANGELOG_NOTIFY_VERSION` vazio. Valide o login no SAV e os relatórios `/notas` e `/medias` no Telegram. Para anunciar a versão validada, defina `CHANGELOG_NOTIFY_VERSION` com o valor de `VERSION` em `release.py` no `.env` de produção e recrie o contêiner (`docker compose up -d --no-build --force-recreate bot`). O envio é registrado por versão e por usuário no banco; reiniciar o processo não reenvia entregas confirmadas.
 
 ## Privacidade e segurança
 
 - RA, senha e resultados acadêmicos são tratados para autenticar no SAV, responder às consultas e monitorar alterações.
 - A senha é persistida com Fernet somente quando `ENCRYPTION_KEY` está definida. Não opere o bot sem essa chave.
 - Mensagens passam pelo Telegram, e as consultas enviam as credenciais ao portal SAV. Quem opera a instância controla banco, logs e backups.
-- `/remover` exclui o cadastro e os dados acadêmicos mantidos pelo bot, mas não apaga mensagens do Telegram nem backups externos do operador.
+- **Remover cadastro** no `/perfil` exclui o cadastro e os dados acadêmicos mantidos pelo bot, mas não apaga mensagens do Telegram nem backups externos do operador.
 - Proteja `.env`, `data/` e `logs/`; não os versione. Faça backups protegidos e limite o acesso ao host.
 - O projeto não é um serviço oficial da UEM e depende da estrutura e da disponibilidade do SAV.
 

@@ -79,11 +79,10 @@ def format_summary(
         )
 
     if curriculum_total is None:
-        lines.append("Informe o total de matérias da sua matriz com /gradecurricular TOTAL.")
+        lines.append("O Histórico Escolar não informou a matriz completa para estimar a láurea.")
     elif graded + progress.unconfirmed_credits > curriculum_total:
         lines.append(
-            "O total informado é menor que o de matérias com nota final ou aproveitamento. "
-            "Confira sua matriz e atualize com /gradecurricular TOTAL."
+            "O total da matriz no SISAV é menor que o de matérias com nota final ou aproveitamento."
         )
     else:
         target = laurea_target(curriculum_total)

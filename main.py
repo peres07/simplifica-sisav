@@ -138,7 +138,7 @@ async def main() -> None:
     # ---- Start ------------------------------------------------------------
     await application.initialize()
     await application.updater.start_polling(
-        allowed_updates=["message"],
+        allowed_updates=["message", "callback_query"],
         drop_pending_updates=True,
     )
     await application.start()

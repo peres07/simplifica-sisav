@@ -3,8 +3,9 @@ from datetime import datetime
 from html import escape
 
 from cryptography.fernet import InvalidToken
-from telegram import Message, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import (
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     ConversationHandler,
@@ -24,6 +25,13 @@ logger = logging.getLogger(__name__)
 
 # Conversation states for /cadastrar
 RA, PASSWORD = range(2)
+
+
+def profile_buttons(*rows: tuple[tuple[str, str], ...]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(text, callback_data=f"perfil:{action}") for text, action in row]
+        for row in rows
+    ])
 
 
 class BotHandlers:
@@ -58,14 +66,12 @@ class BotHandlers:
             "Este bot monitora suas notas no portal SAV da UEM "
             "e te notifica automaticamente sobre qualquer alteração.\n\n"
             "*Comandos:*\n"
-            "📝 /cadastrar — Cadastrar ou atualizar credenciais\n"
+            "👤 /perfil — Gerenciar seu cadastro\n"
             "📊 /notas — Consultar notas do ano atual ou de um ano informado\n"
             "📈 /medias — Ver IRA e faixas de nota\n"
             "📋 /faltas — Consultar faltas agora\n"
-            "ℹ️ /status — Status do seu cadastro\n"
-            "🗑️ /remover — Remover seus dados\n"
             "❓ /ajuda — Lista completa\n\n"
-            "Para começar, use /cadastrar",
+            "Para começar, use /perfil.",
             parse_mode="Markdown",
         )
 
@@ -73,13 +79,10 @@ class BotHandlers:
         """Full command reference."""
         await update.message.reply_text(
             "📖 *Comandos Disponíveis*\n\n"
-            "📝 /cadastrar — Cadastrar RA e senha do portal\n"
+            "👤 /perfil — Adicionar, atualizar, consultar ou remover seu cadastro\n"
             "📊 `/notas [ano]` — Consultar notas (padrão: ano atual)\n"
             "📈 `/medias [ano]` — Resumo e faixas de nota (padrão: todos os anos)\n"
-            "🎓 `/gradecurricular TOTAL` — Informar o total de matérias para a láurea\n"
             "📋 /faltas — Consultar faltas/frequência agora\n"
-            "ℹ️ /status — Ver seu cadastro e monitoramento\n"
-            "🗑️ /remover — Apagar todos os seus dados\n"
             "❓ /ajuda — Mostrar esta mensagem\n\n"
             "Após o cadastro, o monitoramento é automático!",
             parse_mode="Markdown",
@@ -126,14 +129,14 @@ class BotHandlers:
 
         if user is None:
             await message.reply_text(
-                "❌ Você não está cadastrado.\n\nUse /cadastrar para se registrar.",
+                "❌ Você não está cadastrado.\n\nUse /perfil para adicionar seu cadastro.",
             )
             return
 
         try:
             password = self.crypto.decrypt(user.encrypted_password)
         except InvalidToken:
-            await message.reply_text("❌ O bot não conseguiu ler sua senha salva. Use /cadastrar.")
+            await message.reply_text("❌ O bot não conseguiu ler sua senha salva. Use /perfil.")
             return
 
         await message.reply_text("🔄 Consultando notas no portal...")
@@ -145,7 +148,7 @@ class BotHandlers:
             await message.reply_text(
                 "❌ *Falha no login!*\n\n"
                 "Suas credenciais podem estar incorretas. "
-                "Use /cadastrar para atualizá-las.",
+                "Use /perfil para atualizá-las.",
                 parse_mode="Markdown",
             )
             return
@@ -195,8 +198,6 @@ class BotHandlers:
         if not show_evaluations:
             distribution = overall if year is None else summarize(history.by_year[year])
         curriculum_total = history.curriculum_total
-        if overall is not None and curriculum_total is None:
-            curriculum_total = await self.db.get_curriculum_total(telegram_id, user.ra)
         summary = format_summary(overall, progress, curriculum_total, distribution)
         if distribution is not None:
             period = "Todos os anos" if year is None else f"Ano letivo: {year}"
@@ -229,35 +230,45 @@ class BotHandlers:
         for chunk in format_notes(selected_year, grades.items()):
             await message.reply_text(chunk)
 
-    async def gradecurricular(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Record the total required components when SISAV does not report it."""
-        telegram_id = update.effective_user.id
-        user = await self.db.get_user(telegram_id)
+    async def perfil(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        context.user_data.pop("profile_removal", None)
+        user = await self.db.get_user(update.effective_user.id)
         if user is None:
-            await update.message.reply_text("❌ Você não está cadastrado. Use /cadastrar.")
-            return
-        args = context.args or []
-        if (
-            len(args) != 1
-            or not args[0].isascii()
-            or not args[0].isdigit()
-            or len(args[0]) > 4
-            or int(args[0]) < 1
-        ):
-            await update.message.reply_text(
-                "Use /gradecurricular TOTAL com a quantidade de matérias da sua matriz inteira, "
-                "incluindo as que ainda faltam cursar. Exemplo: /gradecurricular 48."
-            )
-            return
-        total = int(args[0])
-        if await self.db.set_curriculum_total(telegram_id, user.ra, total):
-            await update.message.reply_text(
-                f"Grade curricular salva com {total} matérias. Veja a estimativa em /medias."
-            )
+            text = "👤 Meu perfil\n\nVocê ainda não tem cadastro no bot."
+            buttons = profile_buttons((("Adicionar cadastro", "cadastrar"),))
         else:
-            await update.message.reply_text("Seu cadastro mudou. Consulte /status e tente novamente.")
+            text = "👤 Meu perfil\n\nO que você quer fazer?"
+            buttons = profile_buttons(
+                (("Ver status", "status"),),
+                (("Atualizar cadastro", "cadastrar"),),
+                (("Remover cadastro", "remover"),),
+            )
+        if update.callback_query:
+            await update.callback_query.edit_message_text(text, reply_markup=buttons)
+        else:
+            await update.message.reply_text(text, reply_markup=buttons)
+
+    async def profile_action(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        if update.effective_chat is None or update.effective_chat.type != "private":
+            return
+        action = query.data.split(":", 1)[1]
+        if action in {"menu", "cancelar"}:
+            await self.perfil(update, context)
+        elif action == "status":
+            await self.status(update, context)
+        elif action == "remover":
+            context.user_data["profile_removal"] = query.message.message_id
+            await query.edit_message_text(
+                "Remover o cadastro, as notas salvas e parar o monitoramento?",
+                reply_markup=profile_buttons((("Confirmar", "confirmar"), ("Voltar", "menu"))),
+            )
+        elif action == "confirmar":
+            if context.user_data.get("profile_removal") == query.message.message_id:
+                await self.remover(update, context)
+            else:
+                await self.perfil(update, context)
 
     async def faltas(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Fetch and display absences/frequency immediately."""
@@ -266,7 +277,7 @@ class BotHandlers:
 
         if user is None:
             await update.message.reply_text(
-                "❌ Você não está cadastrado.\n\nUse /cadastrar para se registrar.",
+                "❌ Você não está cadastrado.\n\nUse /perfil para adicionar seu cadastro.",
             )
             return
 
@@ -297,9 +308,7 @@ class BotHandlers:
         user = await self.db.get_user(telegram_id)
 
         if user is None:
-            await update.message.reply_text(
-                "❌ Você não está cadastrado.\n\nUse /cadastrar para se registrar.",
-            )
+            await self.perfil(update, context)
             return
 
         grades = user.get_grades()
@@ -312,7 +321,6 @@ class BotHandlers:
         text = (
             f"ℹ️ *Status do Cadastro*\n\n"
             f"📋 *Cadastro:* {'✅ Ativo' if user.is_active else '❌ Inativo'}\n"
-            f"🔢 *RA:* `{user.ra}`\n"
             f"📅 *Criado em:* {_fmt(user.created_at)}\n"
             f"🔄 *Última sincronização:* {_fmt(user.last_sync)}\n"
             f"🔔 *Última notificação:* {_fmt(user.last_notification)}\n"
@@ -323,27 +331,24 @@ class BotHandlers:
             f"❌ *Falhas consecutivas:* {user.consecutive_failures}"
         )
 
-        await update.message.reply_text(text, parse_mode="Markdown")
+        await update.callback_query.edit_message_text(
+            text, parse_mode="Markdown", reply_markup=profile_buttons((("Voltar", "menu"),))
+        )
 
     async def remover(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Delete user data and stop monitoring."""
         telegram_id = update.effective_user.id
         user = await self.db.get_user(telegram_id)
 
-        if user is None:
-            await update.message.reply_text("❌ Você não está cadastrado.")
-            return
-
-        await self.monitor.stop_monitoring(context.application, telegram_id)
-        await self.db.delete_user(telegram_id)
-
-        await update.message.reply_text(
-            "🗑️ *Cadastro removido com sucesso!*\n\n"
-            "Todos os seus dados foram apagados.\n"
-            "Se quiser se cadastrar novamente, use /cadastrar.",
-            parse_mode="Markdown",
+        if user is not None:
+            await self.monitor.stop_monitoring(context.application, telegram_id)
+            await self.db.delete_user(telegram_id)
+            logger.info("User %s removed their account", telegram_id)
+        context.user_data.pop("profile_removal", None)
+        await update.callback_query.edit_message_text(
+            "Cadastro removido. O monitoramento foi encerrado." if user else "Você ainda não tem cadastro.",
+            reply_markup=profile_buttons((("Voltar ao perfil", "menu"),)),
         )
-        logger.info("User %s removed their account", telegram_id)
 
     # ==================================================================
     # /cadastrar conversation
@@ -353,10 +358,16 @@ class BotHandlers:
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> int:
         """Begin the registration conversation — ask for RA."""
-        await update.message.reply_text(
+        await update.callback_query.answer()
+        if update.effective_chat is None or update.effective_chat.type != "private":
+            return ConversationHandler.END
+        context.user_data.pop("profile_removal", None)
+        context.user_data.pop("ra", None)
+        await update.callback_query.edit_message_text(
             "📝 *Cadastro de Credenciais*\n\n"
             "Digite seu *RA* (ex.: ra123456):",
             parse_mode="Markdown",
+            reply_markup=profile_buttons((("Cancelar", "cancelar"),)),
         )
         return RA
 
@@ -377,8 +388,9 @@ class BotHandlers:
         await update.message.reply_text(
             "Agora digite sua *senha* do portal SAV:\n\n"
             "O bot usa essa senha para consultar o SISAV e monitorar suas notas. "
-            "Use /remover para apagar o cadastro.",
+            "Use /perfil para apagar o cadastro.",
             parse_mode="Markdown",
+            reply_markup=profile_buttons((("Cancelar", "cancelar"),)),
         )
         return PASSWORD
 
@@ -387,7 +399,7 @@ class BotHandlers:
     ) -> int:
         """Receive password, validate against portal, save credentials."""
         password = update.message.text
-        ra: str = context.user_data["ra"]
+        ra: str = context.user_data.pop("ra")
         telegram_id = update.effective_user.id
 
         logger.info("Registration attempt for user %s (RA: %s)", telegram_id, ra)
@@ -436,14 +448,14 @@ class BotHandlers:
             await update.message.reply_text(
                 "❌ *RA ou senha inválidos!*\n\n"
                 "Verifique suas credenciais no portal SAV e "
-                "tente novamente com /cadastrar",
+                "tente novamente pelo /perfil.",
                 parse_mode="Markdown",
             )
             logger.warning("Invalid credentials for user %s", telegram_id)
 
         except PortalError as exc:
             await update.message.reply_text(
-                "❌ *Erro ao conectar ao portal.*\n\nTente novamente mais tarde com /cadastrar.",
+                "❌ *Erro ao conectar ao portal.*\n\nTente novamente mais tarde pelo /perfil.",
                 parse_mode="Markdown",
             )
             logger.error(
@@ -470,9 +482,10 @@ class BotHandlers:
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> int:
         """Cancel the registration conversation."""
-        await update.message.reply_text(
-            "Cadastro cancelado. Use /cadastrar quando quiser tentar novamente.",
-        )
+        context.user_data.pop("ra", None)
+        if update.callback_query:
+            await update.callback_query.answer()
+        await self.perfil(update, context)
         return ConversationHandler.END
 
     # ==================================================================
@@ -487,22 +500,19 @@ class BotHandlers:
         private_commands = {
             "notas": self.notas,
             "medias": self.medias,
-            "gradecurricular": self.gradecurricular,
             "faltas": self.faltas,
-            "status": self.status,
-            "remover": self.remover,
         }
         for command, callback in private_commands.items():
             application.add_handler(CommandHandler(command, callback, filters.ChatType.PRIVATE))
         application.add_handler(
             CommandHandler(
-                ["cadastrar", *private_commands], self.private_only, filters.ChatType.GROUPS
+                ["perfil", *private_commands], self.private_only, filters.ChatType.GROUPS
             )
         )
 
         # /cadastrar conversation
         conv_handler = ConversationHandler(
-            entry_points=[CommandHandler("cadastrar", self.cadastrar_start, filters.ChatType.PRIVATE)],
+            entry_points=[CallbackQueryHandler(self.cadastrar_start, pattern=r"^perfil:cadastrar$")],
             states={
                 RA: [
                     MessageHandler(
@@ -516,6 +526,16 @@ class BotHandlers:
                     )
                 ],
             },
-            fallbacks=[CommandHandler("cancelar", self.cadastrar_cancel)],
+            fallbacks=[
+                CallbackQueryHandler(self.cadastrar_cancel, pattern=r"^perfil:cancelar$"),
+                CommandHandler(["cancelar", "perfil"], self.cadastrar_cancel, filters.ChatType.PRIVATE),
+            ],
         )
         application.add_handler(conv_handler)
+        application.add_handler(CommandHandler(
+            ["perfil", "cadastrar", "remover", "status"],
+            self.perfil, filters.ChatType.PRIVATE,
+        ))
+        application.add_handler(CallbackQueryHandler(
+            self.profile_action, pattern=r"^perfil:(menu|status|remover|confirmar|cancelar)$"
+        ))

@@ -179,6 +179,7 @@ class SubjectGrade:
     status: str = ""
     year: Optional[int] = None
     grade_source: str = "unknown"
+    curricular_series: int | None = None
 
     def __post_init__(self) -> None:
         if self.final_grade is None:
@@ -724,8 +725,9 @@ def _parse_transcript_rows(
     max_index = max(indices.values())
     incomplete = False
     rows = _direct_table_rows(table)
+    series = None
 
-    for row in rows[header_index + 1 :]:
+    for row_index, row in enumerate(rows):
         row_text = _clean_text(row)
         row_label = _normalize_label(row_text)
         if row_label in {"", "-", "---"}:
@@ -735,6 +737,15 @@ def _parse_transcript_rows(
         cell_texts = [_clean_text(cell) for cell in cells]
         cell_labels = [_normalize_label(text) for text in cell_texts]
         non_empty_texts = [text for text in cell_texts if text]
+        if len(non_empty_texts) == 1:
+            heading = re.fullmatch(
+                r"(\d+)\s*[ªºa.]?\s*serie", _normalize_label(non_empty_texts[0])
+            )
+            if heading:
+                series = int(heading[1])
+                continue
+        if row_index <= header_index:
+            continue
 
         # Skip an exact repeated header before touching the year cell; an
         # "ANO" value would otherwise be mistaken for a malformed year.
@@ -806,6 +817,7 @@ def _parse_transcript_rows(
             status=status,
             year=year,
             grade_source="transcript",
+            curricular_series=series,
         )
 
         if year is None:
@@ -863,10 +875,19 @@ def parse_transcript(
             or incomplete
         )
 
+    curriculum_total = _parse_curriculum_total(soup)
+    subjects = [*unassigned, *(subject for group in by_year.values() for subject in group)]
+    if curriculum_total is None and not incomplete and subjects and all(
+        subject.curricular_series and subject.code for subject in subjects
+    ):
+        series = {subject.curricular_series for subject in subjects}
+        if series == set(range(1, len(series) + 1)):
+            curriculum_total = len({subject.code.lstrip("0") or "0" for subject in subjects})
+
     return AcademicHistory(
         by_year=by_year,
         current_year=current_year,
-        curriculum_total=_parse_curriculum_total(soup),
+        curriculum_total=curriculum_total,
         summary_complete=not incomplete,
         unassigned=unassigned,
         course=_course_name(soup),

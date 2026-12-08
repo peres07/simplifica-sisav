@@ -340,7 +340,7 @@ class TranscriptParserTests(unittest.TestCase):
         self.assertEqual(history.course, "2012-MATEMATICA")
         self.assertTrue(history.summary_complete)
         self.assertEqual(history.failed_years, [])
-        self.assertIsNone(history.curriculum_total)  # hours, not a count
+        self.assertEqual(history.curriculum_total, 6)  # Count the series, not hours.
         self.assertEqual(set(history.by_year), {2012, 2013})
 
         codes_2012 = {subject.code for subject in history.by_year[2012]}
@@ -392,7 +392,7 @@ class TranscriptParserTests(unittest.TestCase):
         )
         history = parse_transcript(html, current_year=2026)
         assert history is not None
-        self.assertIsNone(history.curriculum_total)
+        self.assertEqual(history.curriculum_total, 6)  # Ignore the ambiguous total.
 
     def test_no_transcript_table_returns_none(self) -> None:
         self.assertIsNone(
@@ -1078,6 +1078,20 @@ class GradeServiceContractTests(unittest.IsolatedAsyncioTestCase):
             [("fetch_grades", "ra-monitor", "pw", None)],
         )
         self.assertEqual(db.updated, {"Existing": {"Exam": "8.0"}})
+
+
+class CurriculumSeriesTests(unittest.TestCase):
+    def test_series_count_includes_future_rows_and_deduplicates_retakes(self):
+        header = "<tr><th>ANO</th><th>DISCIPLINA</th><th>CH</th><th>NOTA</th><th>SITUAÇÃO</th></tr>"
+        history = parse_transcript(f"""<table>
+          <tr><td colspan="5">1ª série</td></tr>{header}
+          <tr><td>2025</td><td>001 - Cálculo</td><td>60</td><td>3</td><td>REPROVADO</td></tr>
+          <tr><td>2026</td><td>1 - Cálculo</td><td>60</td><td>9</td><td>APROVADO</td></tr>
+          <tr><td colspan="5">2ª série</td></tr>{header}
+          <tr><td></td><td>2 - Física</td><td>60</td><td></td><td>A CURSAR</td></tr>
+        </table>""", 2026)
+        self.assertEqual(history.curriculum_total, 2)
+        self.assertEqual(history.unassigned[0].curricular_series, 2)
 
 
 if __name__ == "__main__":
