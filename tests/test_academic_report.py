@@ -156,7 +156,7 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         await self.handlers.medias(self.update, SimpleNamespace(args=["2025"]))
         self.assertIn("Disciplinas em andamento (2026):</b> 2", self.replies())
 
-    async def test_historico_includes_current_evaluations_and_future_subjects(self):
+    async def test_historico_uses_only_the_transcript_and_includes_future_subjects(self):
         self.service.fetch_academic_history.return_value = AcademicHistory(
             by_year={
                 2025: [SubjectGrade("Concluída", final_grade=Decimal("9.2"), status="APROVADO", year=2025)],
@@ -166,10 +166,10 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
             unassigned=[SubjectGrade("Próxima disciplina", status="A CURSAR", curricular_series=3)],
         )
         await self.handlers.historico(self.update, SimpleNamespace())
-        self.service.fetch_academic_history.assert_awaited_once()
-        self.assertTrue(self.service.fetch_academic_history.await_args.kwargs["include_details"])
-        for expected in ("Concluída", "9,2", "Em andamento", "Prova", "Próxima disciplina"):
+        self.service.fetch_academic_history.assert_awaited_once_with("ra1", self.handlers.crypto.decrypt.return_value)
+        for expected in ("2025", "2026", "Concluída", "9,2", "Em andamento", "Próxima disciplina"):
             self.assertIn(expected, self.replies())
+        self.assertNotIn("Prova", self.replies())
         self.assert_export_button()
 
     async def test_notes_fallback_does_not_claim_history_is_complete(self):

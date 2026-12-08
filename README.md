@@ -2,7 +2,7 @@
 
 Bot de Telegram para consultar notas e faltas do SAV da Universidade Estadual de Maringá (UEM) e receber avisos quando as notas mudarem.
 
-> Versão atual: `v0.3.1`.
+> Versão atual: `v0.3.2`.
 
 ## Usar o bot
 
@@ -23,7 +23,7 @@ Exemplos:
 
 - `/notas [ano]`: mostra somente as notas do ano escolhido; sem ano, usa o ano atual.
 - `/medias [ano]`: mostra quantas matérias ficaram em cada faixa de nota final. Sem ano, considera todo o histórico. O filtro muda a distribuição; o IRA e a estimativa de láurea continuam usando todos os anos, e o contador de disciplinas em andamento acompanha o ano atual.
-- `/historico`: consulta o Histórico Escolar do Aluno, com as disciplinas já concluídas e suas notas finais, as que estão em andamento e as que faltam cursar. As avaliações em andamento são incluídas quando já publicadas no SISAV.
+- `/historico`: mostra as disciplinas por ano letivo, com situação e nota quando publicada no próprio Histórico Escolar do Aluno. Disciplinas sem ano informado aparecem por série.
 
 Para baixar o resultado de `/notas`, `/medias`, `/faltas` ou `/historico`, toque em **Exportar** na mensagem e escolha **PDF**, **XLSX** ou **CSV**. O botão vale por até 15 minutos; se expirar, faça a consulta novamente.
 

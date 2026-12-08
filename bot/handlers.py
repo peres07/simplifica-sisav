@@ -147,7 +147,7 @@ class BotHandlers:
         await self._academic_report(update, context, show_evaluations=False)
 
     async def historico(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Show the school transcript and the current year's evaluations."""
+        """Show only the grades published in the school transcript, by year."""
         message = update.effective_message
         user_id = update.effective_user.id
         user = await self.db.get_user(user_id)
@@ -163,9 +163,7 @@ class BotHandlers:
 
         await message.reply_text("🔄 Consultando o Histórico Escolar no portal...")
         try:
-            history = await self.grade_service.fetch_academic_history(
-                user.ra, password, include_details=True
-            )
+            history = await self.grade_service.fetch_academic_history(user.ra, password)
         except LoginError:
             await message.reply_text("❌ Falha no login do SISAV. Use /perfil para atualizar suas credenciais.")
             return
