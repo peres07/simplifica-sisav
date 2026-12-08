@@ -7,7 +7,7 @@ from services.notification import split_message
 
 
 def _history_entries(history: AcademicHistory) -> Iterator[tuple[int | None, SubjectGrade]]:
-    for year in sorted(history.by_year, reverse=True):
+    for year in sorted(history.by_year):
         for subject in history.by_year[year]:
             if subject.grade_source != "notes":
                 yield year, subject

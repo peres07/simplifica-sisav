@@ -23,21 +23,22 @@ class HistoryReportTest(TestCase):
 
     def test_groups_different_statuses_under_the_same_year(self):
         text = "\n".join(format_history(self.history))
-        current, previous = text.split("📅 2025")
-        for label in ("📅 2026", "Programação — CURSANDO", "Física — 7,5 · CURSANDO", "Estatística — 4,0 · REPROVADO"):
+        self.assertLess(text.index("📅 2025"), text.index("📅 2026"))
+        previous, current = text.split("📅 2026")
+        for label in ("Programação — CURSANDO", "Física — 7,5 · CURSANDO", "Estatística — 4,0 · REPROVADO"):
             self.assertIn(label, current)
         self.assertIn("Cálculo — 9,0 · APROVADO", previous)
-        self.assertIn("Sem ano letivo · 3ª série", previous)
-        self.assertIn("Álgebra — A CURSAR", previous)
+        self.assertIn("Sem ano letivo · 3ª série", current)
+        self.assertIn("Álgebra — A CURSAR", current)
         self.assertNotIn("Prova", text)
         self.assertNotIn("Só no boletim", text)
 
     def test_exports_follow_year_order_and_have_no_annual_evaluation_column(self):
         rows = history_rows(self.history)
         self.assertEqual(rows[0], ["Ano letivo", "Série", "Código", "Disciplina", "Nota", "Situação"])
-        self.assertEqual([row[0] for row in rows[1:]], ["2026", "2026", "2026", "2025", ""])
-        self.assertEqual(rows[1][3:], ["Programação", "", "CURSANDO"])
-        self.assertEqual(rows[2][3:], ["Física", "7,5", "CURSANDO"])
+        self.assertEqual([row[0] for row in rows[1:]], ["2025", "2026", "2026", "2026", ""])
+        self.assertEqual(rows[2][3:], ["Programação", "", "CURSANDO"])
+        self.assertEqual(rows[3][3:], ["Física", "7,5", "CURSANDO"])
 
     def test_empty_or_partial_history_is_explained(self):
         text = "\n".join(format_history(AcademicHistory({}, 2026, summary_complete=False)))
