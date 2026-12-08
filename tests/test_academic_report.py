@@ -109,14 +109,17 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
 
     async def test_medias_defaults_to_all_years_and_filters_only_the_table(self):
         await self.handlers.medias(self.update, SimpleNamespace(args=[]))
-        self.assertRegex(self.replies(), r"Total +2")
-        self.assertIn("Atual: 8,0", self.replies())
+        self.assertIn("<b>Total:</b> 2", self.replies())
+        self.assertIn("8,0 a 8,9 · <b>1</b>", self.replies())
+        self.assertNotIn("<pre>", self.replies())
+        self.assertNotIn("Atual", self.replies())
+        self.assertEqual(self.update.message.reply_text.await_count, 2)
         self.update.message.reply_text.reset_mock()
         await self.handlers.medias(self.update, SimpleNamespace(args=["2025"]))
-        self.assertRegex(self.replies(), r"Total +1")
+        self.assertIn("<b>Total:</b> 1", self.replies())
         self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
-        self.assertIn("Antiga: 9,0", self.replies())
-        self.assertNotIn("Atual", self.replies())
+        self.assertIn("9,0 a 9,9 · <b>1</b>", self.replies())
+        self.assertNotIn("Antiga", self.replies())
 
     async def test_notes_fallback_does_not_claim_history_is_complete(self):
         self.service.fetch_academic_history.side_effect = PortalError()
@@ -201,5 +204,5 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
     async def test_incomplete_history_does_not_generate_partial_ira(self):
         self.service.fetch_academic_history.return_value.summary_complete = False
         await self.handlers.medias(self.update, SimpleNamespace(args=["2025"]))
-        self.assertRegex(self.replies(), r"Total +1")
+        self.assertIn("<b>Total:</b> 1", self.replies())
         self.assertIn("o IRA e a láurea não foram calculados", self.replies())

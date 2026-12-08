@@ -19,7 +19,7 @@ from scheduler.monitor import GradeMonitor
 from services.grade_service import GradeService
 from services.academic_summary import laurea_progress, summarize
 from utils.cryptography import CryptoService
-from .academic_report import format_final_grades, format_notes, format_summary
+from .academic_report import format_notes, format_summary
 
 logger = logging.getLogger(__name__)
 
@@ -230,9 +230,6 @@ class BotHandlers:
         if years:
             summary = f"{summary}\n\nAnos disponíveis: {years}."
         await message.reply_text(summary, parse_mode="HTML")
-        if distribution is not None:
-            for chunk in format_final_grades(distribution):
-                await message.reply_text(chunk)
 
     async def _notes_without_summary(
         self, message: Message, ra: str, password: str, year: int | None

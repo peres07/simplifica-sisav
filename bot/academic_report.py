@@ -1,5 +1,4 @@
 from collections.abc import Iterable
-from html import escape
 
 from services.academic_summary import GRADE_BANDS, AcademicSummary, LaureaProgress, laurea_target
 from services.notification import split_message
@@ -17,19 +16,6 @@ def format_notes(year: int, grades: Iterable[tuple[str, dict[str, str]]]) -> lis
     return split_message("\n\n".join(notes), max_len=3500)
 
 
-def format_final_grades(distribution: AcademicSummary) -> list[str]:
-    if not distribution.final_grades:
-        return []
-
-    lines = ["📚 Notas finais por matéria"]
-    for name, grade in sorted(distribution.final_grades, key=lambda item: item[0].casefold()):
-        value = format(grade, "f").replace(".", ",")
-        if "," not in value:
-            value += ",0"
-        lines.append(f"▪️ {name}: {value}")
-    return split_message("\n".join(lines), max_len=3500)
-
-
 def format_summary(
     overall: AcademicSummary | None,
     progress: LaureaProgress | None,
@@ -38,15 +24,12 @@ def format_summary(
 ) -> str:
     lines = []
     if distribution is not None:
-        lines.append("<b>Matérias por faixa de nota</b>")
-        rows = [f"{'Nota final':<16}{'Matérias':>8}"]
-        rows.extend(
-            f"{label:<16}{count:>8}"
+        lines.extend(("<b>Matérias por faixa de nota</b>", ""))
+        lines.extend(
+            f"• {label} · <b>{count}</b>"
             for label, count in zip(GRADE_BANDS, distribution.bands)
         )
-        rows.append(f"{'Total':<16}{distribution.graded_count:>8}")
-        table = "\n".join(rows)
-        lines.append(f"<pre>{escape(table)}</pre>")
+        lines.extend(("", f"<b>Total:</b> {distribution.graded_count}", ""))
 
     if overall is None or progress is None:
         lines.append("O histórico completo está indisponível; o IRA e a láurea não foram calculados.")

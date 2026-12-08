@@ -35,7 +35,6 @@ class AcademicSummary:
     bands: tuple[int, ...]
     weighted_average: Decimal | None
     missing_workloads: int
-    final_grades: tuple[tuple[str, Decimal], ...]
 
     @property
     def graded_count(self) -> int:
@@ -51,7 +50,7 @@ class LaureaProgress:
 
 def summarize(grades: Iterable[FinalGrade]) -> AcademicSummary:
     """Weight every graded enrollment and group the latest grade per component."""
-    latest_grades: dict[str, tuple[str, Decimal]] = {}
+    latest_grades: dict[str, Decimal] = {}
     weighted_sum = Decimal(0)
     total_hours = missing_workloads = 0
 
@@ -60,7 +59,7 @@ def summarize(grades: Iterable[FinalGrade]) -> AcademicSummary:
         if not subject.taken_at_uem or not _is_valid_grade(grade):
             continue
 
-        latest_grades[_component_key(subject)] = (subject.name, grade)
+        latest_grades[_component_key(subject)] = grade
         hours = subject.workload
         if hours is None or hours <= 0:
             missing_workloads += 1
@@ -68,12 +67,11 @@ def summarize(grades: Iterable[FinalGrade]) -> AcademicSummary:
             weighted_sum += grade * hours
             total_hours += hours
 
-    final_grades = tuple(latest_grades.values())
     bands = [0] * len(GRADE_BANDS)
-    for _, grade in final_grades:
+    for grade in latest_grades.values():
         bands[max(0, int(grade) - 5)] += 1
     average = weighted_sum / total_hours if total_hours and not missing_workloads else None
-    return AcademicSummary(tuple(bands), average, missing_workloads, final_grades)
+    return AcademicSummary(tuple(bands), average, missing_workloads)
 
 
 def laurea_progress(grades: Iterable[FinalGrade]) -> LaureaProgress:
