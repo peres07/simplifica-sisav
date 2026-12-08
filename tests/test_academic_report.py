@@ -87,7 +87,9 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         self.update = SimpleNamespace(
             effective_user=SimpleNamespace(id=42),
             message=SimpleNamespace(reply_text=AsyncMock()),
+            callback_query=None,
         )
+        self.update.effective_message = self.update.message
 
     def replies(self):
         return "\n".join(c.args[0] for c in self.update.message.reply_text.await_args_list)
@@ -142,6 +144,19 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
     async def test_curriculum_total_comes_from_transcript(self):
         await self.handlers.medias(self.update, SimpleNamespace(args=[]))
         self.assertIn("Na grade de 10 matérias", self.replies())
+
+    async def test_start_menu_offers_shortcuts_and_medias_uses_all_years(self):
+        context = SimpleNamespace(args=None, user_data={})
+        await self.handlers.start(self.update, context)
+        rows = self.update.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual([button.callback_data for row in rows for button in row], [
+            "inicio:notas", "inicio:medias", "inicio:faltas", "inicio:perfil", "inicio:ajuda",
+        ])
+        self.update.callback_query = SimpleNamespace(answer=AsyncMock(), data="inicio:medias")
+        self.update.effective_chat = SimpleNamespace(type="private")
+        await self.handlers.start_action(self.update, context)
+        self.update.callback_query.answer.assert_awaited_once()
+        self.assertIn("Todos os anos", self.replies())
 
     async def test_profile_removal_requires_confirmation_from_same_message(self):
         query = SimpleNamespace(

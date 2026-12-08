@@ -27,11 +27,15 @@ logger = logging.getLogger(__name__)
 RA, PASSWORD = range(2)
 
 
-def profile_buttons(*rows: tuple[tuple[str, str], ...]) -> InlineKeyboardMarkup:
+def menu_buttons(menu: str, *rows: tuple[tuple[str, str], ...]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(text, callback_data=f"perfil:{action}") for text, action in row]
+        [InlineKeyboardButton(text, callback_data=f"{menu}:{action}") for text, action in row]
         for row in rows
     ])
+
+
+def profile_buttons(*rows: tuple[tuple[str, str], ...]) -> InlineKeyboardMarkup:
+    return menu_buttons("perfil", *rows)
 
 
 class BotHandlers:
@@ -60,24 +64,41 @@ class BotHandlers:
     # ==================================================================
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Welcome message with quick-start instructions."""
-        await update.message.reply_text(
-            "👋 *Bem-vindo ao Bot de Notas UEM!*\n\n"
-            "Este bot monitora suas notas no portal SAV da UEM "
-            "e te notifica automaticamente sobre qualquer alteração.\n\n"
-            "*Comandos:*\n"
-            "👤 /perfil — Gerenciar seu cadastro\n"
-            "📊 /notas — Consultar notas do ano atual ou de um ano informado\n"
-            "📈 /medias — Ver IRA e faixas de nota\n"
-            "📋 /faltas — Consultar faltas agora\n"
-            "❓ /ajuda — Lista completa\n\n"
-            "Para começar, use /perfil.",
-            parse_mode="Markdown",
+        """Welcome the student with shortcuts to the bot's features."""
+        send = (
+            update.callback_query.edit_message_text
+            if update.callback_query else update.effective_message.reply_text
         )
+        await send(
+            "👋 Bem-vindo ao Simplifica SISAV!\n\n"
+            "Consulte notas e faltas da UEM e receba avisos de alterações. "
+            "Para se cadastrar, toque em Perfil.",
+            reply_markup=menu_buttons(
+                "inicio",
+                (("📊 Notas", "notas"), ("📈 Médias", "medias")),
+                (("📋 Faltas", "faltas"), ("👤 Perfil", "perfil")),
+                (("❓ Ajuda", "ajuda"),),
+            ),
+        )
+
+    async def start_action(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        if update.effective_chat is None or update.effective_chat.type != "private":
+            return
+        actions = {
+            "menu": self.start,
+            "notas": self.notas,
+            "medias": self.medias,
+            "faltas": self.faltas,
+            "perfil": self.perfil,
+            "ajuda": self.ajuda,
+        }
+        await actions[query.data.split(":", 1)[1]](update, context)
 
     async def ajuda(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Full command reference."""
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             "📖 *Comandos Disponíveis*\n\n"
             "👤 /perfil — Adicionar, atualizar, consultar ou remover seu cadastro\n"
             "📊 `/notas [ano]` — Consultar notas (padrão: ano atual)\n"
@@ -106,8 +127,8 @@ class BotHandlers:
         *,
         show_evaluations: bool,
     ) -> None:
-        message = update.message
-        args = context.args or []
+        message = update.effective_message
+        args = [] if update.callback_query else (context.args or [])
         year = None
         if args:
             if (
@@ -235,14 +256,18 @@ class BotHandlers:
         user = await self.db.get_user(update.effective_user.id)
         if user is None:
             text = "👤 Meu perfil\n\nVocê ainda não tem cadastro no bot."
-            buttons = profile_buttons((("Adicionar cadastro", "cadastrar"),))
+            actions = ((("Adicionar cadastro", "cadastrar"),),)
         else:
             text = "👤 Meu perfil\n\nO que você quer fazer?"
-            buttons = profile_buttons(
+            actions = (
                 (("Ver status", "status"),),
                 (("Atualizar cadastro", "cadastrar"),),
                 (("Remover cadastro", "remover"),),
             )
+        buttons = InlineKeyboardMarkup([
+            *profile_buttons(*actions).inline_keyboard,
+            [InlineKeyboardButton("Voltar ao início", callback_data="inicio:menu")],
+        ])
         if update.callback_query:
             await update.callback_query.edit_message_text(text, reply_markup=buttons)
         else:
@@ -272,16 +297,17 @@ class BotHandlers:
 
     async def faltas(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Fetch and display absences/frequency immediately."""
+        message = update.effective_message
         telegram_id = update.effective_user.id
         user = await self.db.get_user(telegram_id)
 
         if user is None:
-            await update.message.reply_text(
+            await message.reply_text(
                 "❌ Você não está cadastrado.\n\nUse /perfil para adicionar seu cadastro.",
             )
             return
 
-        await update.message.reply_text("🔄 Consultando faltas no portal...")
+        await message.reply_text("🔄 Consultando faltas no portal...")
 
         try:
             password = self.crypto.decrypt(user.encrypted_password)
@@ -294,13 +320,13 @@ class BotHandlers:
                         f"  ▪️ {k}: {v}" for k, v in data.items()
                     )
                     parts.append(f"\n📚 {subject}\n{items}")
-                await update.message.reply_text("\n".join(parts))
+                await message.reply_text("\n".join(parts))
             else:
-                await update.message.reply_text(
+                await message.reply_text(
                     "Nenhum registro de faltas encontrado.",
                 )
         except PortalError:
-            await update.message.reply_text("❌ Não foi possível consultar as faltas no SISAV.")
+            await message.reply_text("❌ Não foi possível consultar as faltas no SISAV.")
 
     async def status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Show user registration and monitoring status."""
@@ -495,7 +521,7 @@ class BotHandlers:
     def register(self, application) -> None:
         """Register all handlers with the Telegram Application."""
         # Simple commands
-        application.add_handler(CommandHandler("start", self.start))
+        application.add_handler(CommandHandler("start", self.start, filters.ChatType.PRIVATE))
         application.add_handler(CommandHandler("ajuda", self.ajuda))
         private_commands = {
             "notas": self.notas,
@@ -506,7 +532,7 @@ class BotHandlers:
             application.add_handler(CommandHandler(command, callback, filters.ChatType.PRIVATE))
         application.add_handler(
             CommandHandler(
-                ["perfil", *private_commands], self.private_only, filters.ChatType.GROUPS
+                ["start", "perfil", *private_commands], self.private_only, filters.ChatType.GROUPS
             )
         )
 
@@ -538,4 +564,7 @@ class BotHandlers:
         ))
         application.add_handler(CallbackQueryHandler(
             self.profile_action, pattern=r"^perfil:(menu|status|remover|confirmar|cancelar)$"
+        ))
+        application.add_handler(CallbackQueryHandler(
+            self.start_action, pattern=r"^inicio:(menu|notas|medias|faltas|perfil|ajuda)$"
         ))
