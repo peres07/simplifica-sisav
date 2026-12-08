@@ -100,6 +100,7 @@ class AcademicCommandTest(IsolatedAsyncioTestCase):
         self.assertIn("Antiga", self.replies())
         self.assertNotIn("Atual", self.replies())
         self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
+        self.update.message.reply_text.assert_awaited_once()
 
     async def test_notas_defaults_to_current_school_year(self):
         await self.handlers.notas(self.update, SimpleNamespace(args=[]))
