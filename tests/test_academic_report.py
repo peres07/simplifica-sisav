@@ -1,0 +1,159 @@
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, Mock
+
+from bot.academic_report import format_summary
+from bot.handlers import BotHandlers
+from scraper.client import PortalError
+from services.academic_summary import LaureaProgress, laurea_progress, laurea_target, summarize
+
+
+def subject(grade, hours, name="Disciplina", code=None, taken_at_uem=True, grade_source="transcript"):
+    return SimpleNamespace(
+        name=name,
+        evaluations={"Média Final": str(grade)} if grade is not None else {},
+        final_grade=Decimal(grade) if grade is not None else None,
+        workload=hours,
+        code=code,
+        taken_at_uem=taken_at_uem,
+        grade_source=grade_source,
+    )
+
+
+class AcademicSummaryTest(TestCase):
+    def test_grade_band_boundaries_and_weighted_average(self):
+        grades = [
+            subject("5.9", 10, code="1"), subject("6.0", 10, code="2"),
+            subject("7.0", 10, code="3"), subject("8.0", 10, code="4"),
+            subject("9.0", 10, code="5"), subject("9.99", 10, code="6"),
+            subject("10.0", 40, code="7"), subject(None, 300, code="8"),
+        ]
+        summary = summarize(grades)
+        self.assertEqual(summary.bands, (1, 1, 1, 1, 2, 1))
+        self.assertEqual(summary.weighted_average, Decimal("8.589"))
+
+    def test_missing_workload_prevents_partial_ira(self):
+        summary = summarize([subject("6.0", 30), subject("9.0", None)])
+        self.assertIsNone(summary.weighted_average)
+        self.assertEqual(summary.missing_workloads, 1)
+        self.assertIn("Sem carga horária para 1", format_summary(summary, LaureaProgress(1, 1, 0), None))
+
+    def test_laurea_uses_full_curriculum_and_ceiling(self):
+        summary = summarize([subject("9", 30), subject("8", 30)])
+        self.assertEqual(laurea_target(10), 7)
+        text = format_summary(summary, LaureaProgress(1, 1, 0), 10)
+        self.assertIn("Até 3 podem ficar abaixo de 9,0", text)
+        self.assertIn("Ainda podem ficar abaixo de 9,0: 2", text)
+
+    def test_laurea_does_not_double_count_repeated_disciplines_or_credits(self):
+        progress = laurea_progress([
+            subject("5", 30, "Repetida", "123"),
+            subject("9", 30, "Repetida", "123"),
+            subject(None, 30, "Repetida", "123"),
+            subject("10", 30, "Dispensada", "456", taken_at_uem=False),
+        ])
+        self.assertEqual(progress, LaureaProgress(1, 0, 1))
+
+    def test_retake_counts_once_in_table_and_both_uem_attempts_contribute_to_ira(self):
+        summary = summarize([
+            subject("5", 30, code="0123"),
+            subject("9", 30, code="123"),
+            subject("10", 30, code="456", taken_at_uem=False),
+        ])
+        self.assertEqual(summary.bands, (0, 0, 0, 0, 1, 0))
+        self.assertEqual(summary.weighted_average, Decimal("7"))
+
+
+class AcademicCommandTest(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db = SimpleNamespace(
+            get_user=AsyncMock(return_value=SimpleNamespace(ra="ra1", encrypted_password="encrypted")),
+            get_curriculum_total=AsyncMock(return_value=10),
+            set_curriculum_total=AsyncMock(return_value=True),
+        )
+        self.service = SimpleNamespace(
+            fetch_academic_history=AsyncMock(return_value=SimpleNamespace(
+                by_year={2025: [subject("9.0", 30, "Antiga")], 2026: [subject("8.0", 60, "Atual")]},
+                current_year=2026,
+                curriculum_total=None,
+                summary_complete=True,
+                failed_years=[],
+                unassigned=[],
+                course=None,
+            )),
+            fetch_grades=AsyncMock(return_value={"Antiga": {"Média Final": "9.0"}}),
+        )
+        self.handlers = BotHandlers(self.db, None, Mock(), self.service, None)
+        self.update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=42),
+            message=SimpleNamespace(reply_text=AsyncMock()),
+        )
+
+    def replies(self):
+        return "\n".join(c.args[0] for c in self.update.message.reply_text.await_args_list)
+
+    async def test_notas_accepts_an_old_year_and_includes_overall_ira(self):
+        await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
+        self.assertIn("Notas de 2025", self.replies())
+        self.assertIn("Antiga", self.replies())
+        self.assertNotIn("Atual", self.replies())
+        self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
+
+    async def test_notas_defaults_to_current_school_year(self):
+        await self.handlers.notas(self.update, SimpleNamespace(args=[]))
+        self.assertIn("Notas de 2026", self.replies())
+        self.assertIn("Atual", self.replies())
+        self.assertNotIn("Antiga", self.replies())
+
+    async def test_medias_defaults_to_all_years_and_filters_only_the_table(self):
+        await self.handlers.medias(self.update, SimpleNamespace(args=[]))
+        self.assertRegex(self.replies(), r"Total +2")
+        self.assertIn("Atual: 8,0", self.replies())
+        self.update.message.reply_text.reset_mock()
+        await self.handlers.medias(self.update, SimpleNamespace(args=["2025"]))
+        self.assertRegex(self.replies(), r"Total +1")
+        self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
+        self.assertIn("Antiga: 9,0", self.replies())
+        self.assertNotIn("Atual", self.replies())
+
+    async def test_notes_fallback_does_not_claim_history_is_complete(self):
+        self.service.fetch_academic_history.side_effect = PortalError()
+        await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
+        self.assertIn("Notas de 2025", self.replies())
+        self.assertIn("o IRA e a láurea não foram calculados", self.replies())
+        self.assertNotIn("IRA (todos os anos):", self.replies())
+
+    async def test_notes_can_use_transcript_when_evaluations_are_unavailable(self):
+        history = self.service.fetch_academic_history.return_value
+        history.by_year[2025][0].evaluations = {}
+        history.failed_years = [2025]
+        await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
+        self.assertIn("As avaliações detalhadas não estão disponíveis", self.replies())
+        self.assertIn("Média final: 9,0", self.replies())
+        self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
+
+    async def test_annual_only_grades_do_not_change_transcript_ira(self):
+        history = self.service.fetch_academic_history.return_value
+        history.by_year[2025].append(subject("10", None, "Só no boletim", grade_source="notes"))
+        await self.handlers.notas(self.update, SimpleNamespace(args=["2025"]))
+        self.assertIn("Só no boletim", self.replies())
+        self.assertIn("IRA (todos os anos):</b> 8,33", self.replies())
+
+    async def test_curriculum_total_is_scoped_to_current_registration(self):
+        command = self.handlers.gradecurricular
+        await command(self.update, SimpleNamespace(args=["0"]))
+        self.db.set_curriculum_total.assert_not_awaited()
+        await command(self.update, SimpleNamespace(args=["48"]))
+        self.db.set_curriculum_total.assert_awaited_once_with(42, "ra1", 48)
+
+    async def test_year_not_offered_lists_available_years(self):
+        await self.handlers.medias(self.update, SimpleNamespace(args=["2020"]))
+        self.assertIn("Anos disponíveis: 2026, 2025", self.replies())
+        self.assertNotIn("Matérias por faixa de nota", self.replies())
+
+    async def test_incomplete_history_does_not_generate_partial_ira(self):
+        self.service.fetch_academic_history.return_value.summary_complete = False
+        await self.handlers.medias(self.update, SimpleNamespace(args=["2025"]))
+        self.assertRegex(self.replies(), r"Total +1")
+        self.assertIn("o IRA e a láurea não foram calculados", self.replies())

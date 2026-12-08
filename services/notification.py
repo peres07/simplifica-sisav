@@ -9,11 +9,7 @@ MAX_MSG_LEN = 4096
 
 
 class NotificationService:
-    """Formatted Telegram message dispatcher.
-
-    All bot-to-user communication goes through this service so that
-    formatting, splitting, and error handling are consistent.
-    """
+    """Deliver outbound Telegram notifications."""
 
     def __init__(self, bot: Bot | None = None) -> None:
         self.bot = bot
@@ -41,6 +37,24 @@ class NotificationService:
         except Exception as exc:
             logger.error("Failed to send message to %s: %s", chat_id, exc)
 
+    async def send_plain_message(self, chat_id: int, text: str) -> bool:
+        """Send one plain-text message and report whether Telegram accepted it."""
+        if self.bot is None:
+            logger.error(
+                "Bot not initialized — cannot send plain message to %s", chat_id
+            )
+            return False
+        if not text.strip() or len(text) > MAX_MSG_LEN:
+            logger.warning("Invalid plain message length for %s", chat_id)
+            return False
+
+        try:
+            await self.bot.send_message(chat_id=chat_id, text=text)
+        except Exception as exc:
+            logger.error("Failed to send plain message to %s: %s", chat_id, exc)
+            return False
+        return True
+
     async def notify_changes(
         self, chat_id: int, changes: list[str]
     ) -> None:
@@ -62,7 +76,7 @@ class NotificationService:
             await self.send_message(chat_id, msg)
         else:
             # Split into multiple messages at double-newline boundaries
-            for chunk in _split_message(msg):
+            for chunk in split_message(msg):
                 await self.send_message(chat_id, chunk)
 
     async def send_all_grades(
@@ -86,16 +100,18 @@ class NotificationService:
         if len(msg) <= MAX_MSG_LEN:
             await self.send_message(chat_id, msg)
         else:
-            for chunk in _split_message(msg):
+            for chunk in split_message(msg):
                 await self.send_message(chat_id, chunk)
 
 
-def _split_message(text: str, max_len: int = MAX_MSG_LEN) -> list[str]:
-    """Split long messages at paragraph boundaries."""
+def split_message(text: str, max_len: int = MAX_MSG_LEN) -> list[str]:
+    """Split long messages at paragraph or line boundaries when possible."""
     chunks: list[str] = []
     while len(text) > max_len:
         split_at = text.rfind("\n\n", 0, max_len)
-        if split_at == -1:
+        if split_at <= 0:
+            split_at = text.rfind("\n", 0, max_len)
+        if split_at <= 0:
             split_at = max_len
         chunks.append(text[:split_at])
         text = text[split_at:].strip()

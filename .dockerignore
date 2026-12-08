@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !main.py
+!release.py
 !bot/
 !config/
 !database/

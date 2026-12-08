@@ -16,9 +16,12 @@ from telegram.ext import ApplicationBuilder, ContextTypes
 
 from bot.handlers import BotHandlers
 from config.settings import settings
+from database.release_repository import ReleaseRepository
 from database.repository import Database
 from scraper.client import ScraperClient
+from scheduler.changelog import ChangelogScheduler
 from scheduler.monitor import GradeMonitor
+from services.changelog_service import ChangelogService
 from services.grade_service import GradeService
 from services.notification import NotificationService
 from utils.cryptography import CryptoService
@@ -101,6 +104,15 @@ async def main() -> None:
     grade_service = GradeService(db, scraper, crypto)
     monitor = GradeMonitor(db, grade_service, scraper, notifier, crypto)
 
+    # ---- Changelog release notifications (opt-in) -------------------------
+    release_repository = ReleaseRepository(db)
+    changelog_service = ChangelogService(
+        release_repository,
+        notifier,
+        notify_version=settings.CHANGELOG_NOTIFY_VERSION,
+    )
+    changelog_scheduler = ChangelogScheduler(changelog_service)
+
     # ---- Telegram Application ---------------------------------------------
     logger.info("Building Telegram application...")
     application = (
@@ -113,9 +125,12 @@ async def main() -> None:
     notifier.bot = application.bot
 
     # Register handlers
-    handlers = BotHandlers(db, scraper, crypto, notifier, grade_service, monitor)
+    handlers = BotHandlers(db, scraper, crypto, grade_service, monitor)
     handlers.register(application)
     application.add_error_handler(global_error_handler)
+
+    # Start opt-in changelog delivery (no-op unless explicitly enabled)
+    changelog_scheduler.start(application)
 
     # Resume monitoring for previously active users
     await monitor.resume_all(application)

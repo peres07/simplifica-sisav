@@ -44,6 +44,16 @@ class Settings(BaseSettings):
         default=5, description="Max consecutive failures before disabling monitoring", ge=1
     )
 
+    # Changelog release notifications (opt-in)
+    CHANGELOG_NOTIFY_VERSION: str = Field(
+        default="",
+        description=(
+            "Exact release.py VERSION to broadcast (e.g. v0.2.0). Blank "
+            "disables notifications; a stale value cannot activate a future "
+            "release."
+        ),
+    )
+
     # Logging
     LOG_LEVEL: str = Field(default="INFO", description="Logging level (DEBUG, INFO, WARNING, ERROR)")
 

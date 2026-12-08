@@ -3,14 +3,19 @@ import logging
 from datetime import datetime
 from typing import AsyncGenerator, Optional
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
 
-from .models import Base, User
+from .models import (
+    Base,
+    CourseCurriculumTotal,
+    ReleaseNotification,
+    User,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,25 +82,97 @@ class Database:
             return user
 
     async def update_user(self, telegram_id: int, **kwargs) -> Optional[User]:
-        """Update arbitrary fields on a user record."""
+        """Update arbitrary fields on a user record.
+
+        If the RA changes, the user-supplied curriculum total is removed in
+        the same transaction because it belonged to the previous registration.
+        """
         async with self.session_factory() as session:
             user = await session.get(User, telegram_id)
             if user is None:
                 return None
+
+            if "ra" in kwargs and kwargs["ra"] != user.ra:
+                curriculum = await session.get(CourseCurriculumTotal, telegram_id)
+                if curriculum is not None:
+                    await session.delete(curriculum)
+
             for key, value in kwargs.items():
                 setattr(user, key, value)
             await session.commit()
             return user
 
     async def delete_user(self, telegram_id: int) -> bool:
-        """Delete a user record. Returns True if a record was deleted."""
+        """Delete a user record and their derived data in one transaction."""
         async with self.session_factory() as session:
             user = await session.get(User, telegram_id)
             if user is None:
                 return False
+            curriculum = await session.get(CourseCurriculumTotal, telegram_id)
+            if curriculum is not None:
+                await session.delete(curriculum)
+            # Release delivery rows contain the Telegram ID; remove them in
+            # the same transaction so /remover actually erases personal data.
+            # The global ReleaseState rows are intentionally kept.
+            await session.execute(
+                delete(ReleaseNotification).where(
+                    ReleaseNotification.telegram_id == telegram_id
+                )
+            )
             await session.delete(user)
             await session.commit()
             logger.info("User %s deleted", telegram_id)
+            return True
+
+    # ------------------------------------------------------------------
+    # User-supplied curriculum total
+    # ------------------------------------------------------------------
+
+    async def get_curriculum_total(
+        self, telegram_id: int, ra: str
+    ) -> Optional[int]:
+        """Return the stored curriculum total only for a matching registration."""
+        async with self.session_factory() as session:
+            user = await session.get(User, telegram_id)
+            if user is None or user.ra != ra:
+                return None
+            curriculum = await session.get(CourseCurriculumTotal, telegram_id)
+            if curriculum is None or curriculum.ra != ra:
+                return None
+            return curriculum.total
+
+    async def set_curriculum_total(
+        self, telegram_id: int, ra: str, total: int
+    ) -> bool:
+        """Persist a curriculum total for an existing, matching registration.
+
+        Returns ``False`` when the user is unknown, the RA does not match the
+        current registration, or the total is invalid.
+        """
+        if total <= 0:
+            return False
+
+        async with self.session_factory() as session:
+            user = await session.get(User, telegram_id)
+            if user is None or user.ra != ra:
+                return False
+
+            curriculum = await session.get(CourseCurriculumTotal, telegram_id)
+            if curriculum is None:
+                curriculum = CourseCurriculumTotal(
+                    telegram_id=telegram_id, ra=ra, total=total
+                )
+                session.add(curriculum)
+            else:
+                curriculum.ra = ra
+                curriculum.total = total
+            await session.commit()
+            logger.info(
+                "Curriculum total for user %s set to %d (RA: %s)",
+                telegram_id,
+                total,
+                ra,
+            )
             return True
 
     async def get_active_users(self) -> list[User]:

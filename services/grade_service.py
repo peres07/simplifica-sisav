@@ -4,6 +4,7 @@ from typing import Optional
 
 from database.repository import Database
 from scraper.client import ScraperClient
+from scraper.parser import AcademicHistory
 from utils.cryptography import CryptoService
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,30 @@ class GradeService:
         self.scraper = scraper
         self.crypto = crypto
         self._user_locks: dict[int, asyncio.Lock] = {}
+
+    async def fetch_grades(
+        self, ra: str, password: str, year: Optional[int] = None
+    ) -> dict[str, dict[str, str]]:
+        """Fetch notes for one year (``None`` keeps the current-year default)."""
+        if year is None:
+            return await self.scraper.fetch_grades(ra, password)
+        return await self.scraper.fetch_grades(ra, password, year=year)
+
+    async def fetch_academic_history(
+        self,
+        ra: str,
+        password: str,
+        *,
+        detail_year: Optional[int] = None,
+        include_details: bool = False,
+    ) -> AcademicHistory:
+        """Fetch the all-years transcript, optionally merging one year of notes."""
+        return await self.scraper.fetch_academic_history(
+            ra,
+            password,
+            detail_year=detail_year,
+            include_details=include_details,
+        )
 
     async def fetch_and_compare(
         self, telegram_id: int
